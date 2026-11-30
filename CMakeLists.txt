@@ -26,10 +26,12 @@ add_subdirectory(vendored/SDL EXCLUDE_FROM_ALL)
 # Optional sanitizer for every engine target, e.g. -DENGINE_SANITIZER=thread.
 # Set after the vendored libraries so only engine code is instrumented.
 set(ENGINE_SANITIZER "" CACHE STRING "Sanitizer for engine targets: thread, address or empty")
+
 if(ENGINE_SANITIZER)
     if(NOT ENGINE_SANITIZER MATCHES "^(thread|address)$")
         message(FATAL_ERROR "ENGINE_SANITIZER must be thread or address")
     endif()
+
     add_compile_options(-fsanitize=${ENGINE_SANITIZER} -fno-omit-frame-pointer)
     add_link_options(-fsanitize=${ENGINE_SANITIZER})
 endif()
@@ -80,6 +82,7 @@ add_library(network-core STATIC
 )
 
 target_include_directories(network-core PUBLIC include)
+
 # engine-geometry for PathMover::pingPong, the bounce rule the server's moving
 # platforms share with the PathMover component.
 # engine-events for EventCodec, which encodes Event lists in both formats.
@@ -109,6 +112,7 @@ add_library(multiplayer STATIC
 )
 
 target_include_directories(multiplayer PUBLIC include)
+
 # engine-geometry for NetworkWorldSync, which mirrors a session into a World.
 target_link_libraries(multiplayer PUBLIC network-core peer-core engine-geometry)
 
@@ -265,8 +269,8 @@ add_test(NAME network-server-host-tests COMMAND network-server-host-tests)
 # engine code in a game drift from it the first time the protocol changes.
 add_test(NAME no-transport-in-games
     COMMAND ${CMAKE_COMMAND}
-        "-DGAMES_DIR=${CMAKE_SOURCE_DIR}/individual-games"
-        -P "${CMAKE_SOURCE_DIR}/cmake/CheckNoTransportInGames.cmake")
+    "-DGAMES_DIR=${CMAKE_SOURCE_DIR}/individual-games"
+    -P "${CMAKE_SOURCE_DIR}/cmake/CheckNoTransportInGames.cmake")
 
 # Section 5: peer message parsing and a real three-peer TCP mesh.
 add_executable(peer-tests tests/PeerTests.cpp)
@@ -387,24 +391,24 @@ target_link_libraries(network-performance-benchmark PRIVATE network-core Threads
 add_test(
     NAME network-performance-benchmark-quick
     COMMAND network-performance-benchmark --quick
-            --runs ${CMAKE_CURRENT_BINARY_DIR}/performance-quick-runs.csv
-            --latency ${CMAKE_CURRENT_BINARY_DIR}/performance-quick-latency.csv
+    --runs ${CMAKE_CURRENT_BINARY_DIR}/performance-quick-runs.csv
+    --latency ${CMAKE_CURRENT_BINARY_DIR}/performance-quick-latency.csv
 )
 set_tests_properties(network-performance-benchmark-quick PROPERTIES TIMEOUT 60)
 
 add_test(
     NAME network-performance-benchmark-mixed-quick
     COMMAND network-performance-benchmark --quick --mixed
-            --runs ${CMAKE_CURRENT_BINARY_DIR}/performance-mixed-quick-runs.csv
-            --latency ${CMAKE_CURRENT_BINARY_DIR}/performance-mixed-quick-latency.csv
+    --runs ${CMAKE_CURRENT_BINARY_DIR}/performance-mixed-quick-runs.csv
+    --latency ${CMAKE_CURRENT_BINARY_DIR}/performance-mixed-quick-latency.csv
 )
 set_tests_properties(network-performance-benchmark-mixed-quick PROPERTIES TIMEOUT 60)
 
 add_test(
     NAME network-performance-benchmark-snapshot-delivery-quick
     COMMAND network-performance-benchmark --quick --snapshot-delivery
-            --runs ${CMAKE_CURRENT_BINARY_DIR}/performance-snapshot-delivery-quick-runs.csv
-            --latency ${CMAKE_CURRENT_BINARY_DIR}/performance-snapshot-delivery-quick-latency.csv
+    --runs ${CMAKE_CURRENT_BINARY_DIR}/performance-snapshot-delivery-quick-runs.csv
+    --latency ${CMAKE_CURRENT_BINARY_DIR}/performance-snapshot-delivery-quick-latency.csv
 )
 set_tests_properties(network-performance-benchmark-snapshot-delivery-quick PROPERTIES TIMEOUT 60)
 
@@ -433,8 +437,8 @@ foreach(benchmark_name IN ITEMS collision component-update frame-workers codec m
     add_test(
         NAME ${benchmark_name}-benchmark-quick
         COMMAND ${benchmark_name}-benchmark --quick
-                --runs ${CMAKE_CURRENT_BINARY_DIR}/${benchmark_name}-quick-runs.csv
-                --summary ${CMAKE_CURRENT_BINARY_DIR}/${benchmark_name}-quick-summary.csv
+        --runs ${CMAKE_CURRENT_BINARY_DIR}/${benchmark_name}-quick-runs.csv
+        --summary ${CMAKE_CURRENT_BINARY_DIR}/${benchmark_name}-quick-summary.csv
     )
     set_tests_properties(${benchmark_name}-benchmark-quick PROPERTIES TIMEOUT 60)
 endforeach()
@@ -473,8 +477,8 @@ add_executable(pokemon-hunt individual-games/skim253/pokemon-hunt/PokemonHunt.cp
 target_link_libraries(pokemon-hunt PRIVATE engine multiplayer)
 add_custom_command(TARGET pokemon-hunt POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory
-        ${CMAKE_SOURCE_DIR}/individual-games/skim253/pokemon-hunt/media
-        $<TARGET_FILE_DIR:pokemon-hunt>/media/pokemon-hunt
+    ${CMAKE_SOURCE_DIR}/individual-games/skim253/pokemon-hunt/media
+    $<TARGET_FILE_DIR:pokemon-hunt>/media/pokemon-hunt
     COMMENT "Copying Pokemon Hunt sprites next to pokemon-hunt"
 )
 
@@ -490,14 +494,39 @@ target_include_directories(pokemon-hunt-network-tests PRIVATE individual-games/s
 target_link_libraries(pokemon-hunt-network-tests PRIVATE multiplayer engine-geometry)
 add_test(NAME pokemon-hunt-network-tests COMMAND pokemon-hunt-network-tests)
 
+# Ladybug Dodge (Milestone 5): single-player dodge game. Rules are a library so
+# the tests drive the same code through the engine's input and chord events.
+add_library(ladybug-dodge-rules STATIC individual-games/skim253/ladybug-dodge/LadybugDodge.cpp)
+target_include_directories(ladybug-dodge-rules PUBLIC individual-games/skim253/ladybug-dodge)
+target_link_libraries(ladybug-dodge-rules PUBLIC engine)
+
+add_executable(ladybug-dodge individual-games/skim253/ladybug-dodge/main.cpp)
+target_link_libraries(ladybug-dodge PRIVATE ladybug-dodge-rules)
+
+add_executable(ladybug-dodge-tests individual-games/skim253/ladybug-dodge/tests/LadybugDodgeTests.cpp)
+target_link_libraries(ladybug-dodge-tests PRIVATE ladybug-dodge-rules)
+
+# Endless Stairs (Milestone 5): single-player stair climber. Rules are a library
+# so the tests drive the same code through the engine's input and chord events.
+set(ENDLESS_STAIRS_DIR individual-games/skim253/endless-stairs)
+add_library(endless-stairs-rules STATIC ${ENDLESS_STAIRS_DIR}/src/EndlessStairs.cpp)
+target_include_directories(endless-stairs-rules PUBLIC ${ENDLESS_STAIRS_DIR}/src)
+target_link_libraries(endless-stairs-rules PUBLIC engine)
+
+add_executable(endless-stairs ${ENDLESS_STAIRS_DIR}/src/main.cpp)
+target_link_libraries(endless-stairs PRIVATE endless-stairs-rules)
+
+add_executable(endless-stairs-tests ${ENDLESS_STAIRS_DIR}/tests/EndlessStairsTests.cpp)
+target_link_libraries(endless-stairs-tests PRIVATE endless-stairs-rules)
+
 # Runtime art next to the binary so SDL_GetBasePath() + "media/apex-ascent/"
 # works regardless of the caller's working directory.
 add_custom_command(TARGET apex-ascent POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory
-        $<TARGET_FILE_DIR:apex-ascent>/media/apex-ascent
+    $<TARGET_FILE_DIR:apex-ascent>/media/apex-ascent
     COMMAND ${CMAKE_COMMAND} -E copy_directory
-        ${CMAKE_SOURCE_DIR}/individual-games/harsha/media/Spritesheets/Spritesheets
-        $<TARGET_FILE_DIR:apex-ascent>/media/apex-ascent
+    ${CMAKE_SOURCE_DIR}/individual-games/harsha/media/Spritesheets/Spritesheets
+    $<TARGET_FILE_DIR:apex-ascent>/media/apex-ascent
     COMMENT "Copying Apex Ascent player sprites next to apex-ascent"
 )
 
