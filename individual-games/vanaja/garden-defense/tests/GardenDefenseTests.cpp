@@ -26,14 +26,29 @@ using namespace GardenDefense;
 constexpr std::int64_t frameNs = kNsPerSec / loopHz;
 
 // A match on a hand-stepped game timeline, run the way Engine::run runs it:
-// update, then dispatch.
+// update, then dispatch. Hard by default: the fastest march and the most
+// seeds.
 struct Harness {
     ManualClock real;
     Timeline gameTime{real, kNsPerUs};
     EventManager events{gameTime};
     Match match{events, 7};
 
-    Harness() { events.dispatch(); }
+    explicit Harness(Level level = Level::Hard)
+    {
+        match.start(level);
+        events.dispatch();
+    }
+
+    int startLives() const { return match.difficulty().lives; }
+
+    // A drop that stays put, to fill the drop limit without time passing.
+    void parkedDrop()
+    {
+        GameObject& drop = match.world().create("drop");
+        drop.add<Transform>(10.0F, 300.0F, dropWidth, dropHeight);
+        drop.setActive(true);
+    }
 
     // `quiet` removes the seeds the pests drop, so a test is not decided by
     // where they happen to fall. `frame` is each frame's length in ns.
@@ -65,6 +80,17 @@ struct Harness {
         seed.add<Transform>(can.x + 10.0F, can.y + 4.0F, seedWidth, seedHeight);
         seed.add<Collider>(Collider::Kind::Trigger, seedLayer);
         seed.setActive(true);
+    }
+
+    // A seed in the umbrella's canopy, above the can and not touching it.
+    GameObject& seedInCanopy()
+    {
+        const Transform& can = *match.can().get<Transform>();
+        GameObject& seed = match.world().create("seed");
+        seed.add<Transform>(can.x + (canWidth - seedWidth) * 0.5F, canY - canopyRise + 2.0F, seedWidth, seedHeight);
+        seed.add<Collider>(Collider::Kind::Trigger, seedLayer);
+        seed.setActive(true);
+        return seed;
     }
 
     void killCan()
@@ -110,28 +136,66 @@ int checkRules()
     EXPECT(pointsForRow(rows - 1) == 10);
 
     // Moves sideways inside the margins.
-    March step = marchStep(100.0F, 500.0F, 1.0F, 50.0F, 0.1F);
+    constexpr float stepDown = 18.0F;
+    March step = marchStep(100.0F, 500.0F, 1.0F, 50.0F, stepDown, 0.1F);
     EXPECT(step.dx == 5.0F && step.dy == 0.0F && step.direction == 1.0F);
     // Stops at the right margin, steps down and turns around.
-    step = marchStep(300.0F, width - edgeMargin - 2.0F, 1.0F, 50.0F, 0.1F);
+    step = marchStep(300.0F, width - edgeMargin - 2.0F, 1.0F, 50.0F, stepDown, 0.1F);
     EXPECT(std::abs(step.dx - 2.0F) < 1e-4F && step.dy == stepDown && step.direction == -1.0F);
     // The same at the left margin.
-    step = marchStep(edgeMargin + 1.0F, 400.0F, -1.0F, 50.0F, 0.1F);
+    step = marchStep(edgeMargin + 1.0F, 400.0F, -1.0F, 50.0F, stepDown, 0.1F);
     EXPECT(std::abs(step.dx + 1.0F) < 1e-4F && step.dy == stepDown && step.direction == 1.0F);
     // A paused frame at the edge does not step down again.
-    step = marchStep(300.0F, width - edgeMargin, 1.0F, 50.0F, 0.0F);
+    step = marchStep(300.0F, width - edgeMargin, 1.0F, 50.0F, stepDown, 0.0F);
     EXPECT(step.dx == 0.0F && step.dy == 0.0F && step.direction == 1.0F);
 
     // Faster as pests fall, and faster again in wave 2.
     const int total = rows * columns;
-    EXPECT(marchSpeed(total, total, 1) == baseMarchSpeed);
-    EXPECT(marchSpeed(1, total, 1) > marchSpeed(total / 2, total, 1));
-    EXPECT(marchSpeed(total, total, 2) > marchSpeed(total, total, 1));
-    EXPECT(seedInterval(2, 0.5F) < seedInterval(1, 0.5F));
+    const Difficulty& normal = difficultyFor(Level::Normal);
+    EXPECT(marchSpeed(total, total, 1, normal) == normal.marchSpeed);
+    EXPECT(marchSpeed(1, total, 1, normal) > marchSpeed(total / 2, total, 1, normal));
+    EXPECT(marchSpeed(total, total, 2, normal) > marchSpeed(total, total, 1, normal));
+    EXPECT(seedInterval(2, 0.5F, normal) < seedInterval(1, 0.5F, normal));
 
-    // A chord counts only when its keys went down within the window.
+    // Easy is gentler than Normal, and Normal than Hard, on every count.
+    const Difficulty& easy = difficultyFor(Level::Easy);
+    const Difficulty& hard = difficultyFor(Level::Hard);
+    EXPECT(easy.lives >= normal.lives && normal.lives >= hard.lives);
+    EXPECT(easy.marchSpeed < normal.marchSpeed && normal.marchSpeed < hard.marchSpeed);
+    EXPECT(easy.seedIntervalMin > normal.seedIntervalMin && normal.seedIntervalMin > hard.seedIntervalMin);
+    EXPECT(easy.seedSpeed < normal.seedSpeed && normal.seedSpeed < hard.seedSpeed);
+    EXPECT(easy.maxSeeds < normal.maxSeeds && normal.maxSeeds < hard.maxSeeds);
+    EXPECT(easy.maxDrops > normal.maxDrops && normal.maxDrops > hard.maxDrops);
+    // On Easy the umbrella is back almost at once; never longer than it is
+    // open plus a few seconds.
+    EXPECT(easy.umbrellaCooldown < normal.umbrellaCooldown && normal.umbrellaCooldown < hard.umbrellaCooldown);
+    EXPECT(easy.umbrellaCooldown <= umbrellaSeconds);
+
+    // A chord counts only when its keys went down within the window; the
+    // umbrella allows a little longer.
     EXPECT(Arcade::pressedTogether({10.0, 10.15}));
     EXPECT(!Arcade::pressedTogether({10.0, 10.3}));
+    EXPECT(Arcade::pressedTogether({10.0, 10.25}, umbrellaWindowSeconds));
+    return 0;
+}
+
+int checkTitle()
+{
+    ManualClock real;
+    Timeline gameTime(real, kNsPerUs);
+    EventManager events(gameTime);
+    Match match(events, 3);
+    events.dispatch();
+    // Nothing happens until a level is chosen.
+    EXPECT(match.state() == Match::State::Title);
+    EXPECT(match.pestsAlive() == 0 && !match.canUp());
+    EXPECT(!match.fire());
+    match.start(Level::Easy);
+    events.dispatch();
+    EXPECT(match.state() == Match::State::Playing && match.lives() == difficultyFor(Level::Easy).lives);
+    EXPECT(match.pestsAlive() == rows * columns);
+    match.toTitle();
+    EXPECT(match.state() == Match::State::Title && match.pestsAlive() == 0);
     return 0;
 }
 
@@ -141,7 +205,7 @@ int checkStart()
     EXPECT(h.match.world().objectCapacity() == objectCapacity);
     EXPECT(h.match.pestsAlive() == rows * columns);
     EXPECT(h.match.canUp());
-    EXPECT(h.match.lives() == startingLives);
+    EXPECT(h.match.lives() == h.startLives());
     EXPECT(h.match.state() == Match::State::Playing);
     return 0;
 }
@@ -213,14 +277,24 @@ int checkLadybugLeaves()
     return 0;
 }
 
-int checkDropLimit()
+int checkDropLimitAndHoldToSpray()
 {
     Harness h;
-    for (int i = 0; i < maxDrops; ++i) {
-        EXPECT(h.match.fire());
-    }
+    // Holding Space calls fire() every frame; drops come sprayInterval apart.
+    EXPECT(h.match.fire());
     EXPECT(!h.match.fire());
-    EXPECT(h.match.dropsInFlight() == maxDrops);
+    h.step(sprayInterval + 0.01);
+    EXPECT(h.match.fire());
+
+    // At the level's limit, no more drops until one leaves.
+    Harness full;
+    for (int i = 1; i < full.match.difficulty().maxDrops; ++i) {
+        full.parkedDrop();
+    }
+    EXPECT(full.match.fire());
+    full.step(sprayInterval + 0.01);
+    EXPECT(full.match.dropsInFlight() == full.match.difficulty().maxDrops);
+    EXPECT(!full.match.fire());
     return 0;
 }
 
@@ -230,13 +304,15 @@ int checkSeedCostsLifeAndRespawns()
     // A seed during the respawn shield is blocked.
     h.seedOnCan();
     h.step(1.0 / loopHz, false);
-    EXPECT(h.match.lives() == startingLives && h.match.seedsBlocked() == 1);
+    EXPECT(h.match.lives() == h.startLives() && h.match.seedsBlocked() == 1);
+    EXPECT(h.match.message() == Match::Message::Blocked);
 
     h.step(respawnShieldSeconds);
     h.seedOnCan();
     h.step(1.0 / loopHz, false);
-    EXPECT(h.match.lives() == startingLives - 1);
+    EXPECT(h.match.lives() == h.startLives() - 1);
     EXPECT(!h.match.canUp());
+    EXPECT(h.match.message() == Match::Message::Ouch && h.match.hitFlash() > 0.0F);
 
     // The SpawnEvent was raised with a delay on game time: pausing holds it.
     h.gameTime.togglePause();
@@ -257,7 +333,7 @@ int checkUmbrella()
     EXPECT(!h.match.openUmbrella());
     h.seedOnCan();
     h.step(1.0 / loopHz, false);
-    EXPECT(h.match.lives() == startingLives && h.match.seedsBlocked() == 1);
+    EXPECT(h.match.lives() == h.startLives() && h.match.seedsBlocked() == 1);
 
     // Closed after umbrellaSeconds, then cooling down.
     h.step(umbrellaSeconds);
@@ -265,12 +341,48 @@ int checkUmbrella()
     EXPECT(!h.match.openUmbrella());
     h.seedOnCan();
     h.step(1.0 / loopHz, false);
-    EXPECT(h.match.lives() == startingLives - 1);
+    EXPECT(h.match.lives() == h.startLives() - 1);
 
-    h.step(umbrellaCooldown);
+    h.step(h.match.difficulty().umbrellaCooldown);
     EXPECT(h.match.canUp());
     EXPECT(h.match.umbrellaCooldownLeft() == 0.0F);
     EXPECT(h.match.openUmbrella());
+    return 0;
+}
+
+int checkCanopyBlocksSeeds()
+{
+    Harness h(Level::Normal);
+    h.step(respawnShieldSeconds + 0.1);
+    // Closed: the canopy is not there, so a seed above the can is not stopped.
+    EXPECT(!h.match.canopy().isActive());
+    GameObject& passing = h.seedInCanopy();
+    h.step(1.0 / loopHz, false);
+    EXPECT(passing.isActive() && h.match.seedsBlocked() == 0);
+    passing.setActive(false);
+
+    // Open: stopped where it meets the canopy, before it reaches the can.
+    EXPECT(h.match.openUmbrella());
+    EXPECT(h.match.canopy().isActive());
+    GameObject& stopped = h.seedInCanopy();
+    h.step(1.0 / loopHz, false);
+    EXPECT(!stopped.isActive());
+    EXPECT(h.match.seedsBlocked() == 1 && h.match.message() == Match::Message::Blocked);
+    EXPECT(h.match.lives() == h.startLives());
+
+    // It follows the can.
+    h.match.setMove(1.0F);
+    h.step(0.3, false);
+    h.match.setMove(0.0F);
+    const Transform& can = *h.match.can().get<Transform>();
+    const Transform& canopy = *h.match.canopy().get<Transform>();
+    EXPECT(std::abs(canopy.x + canopyWidth * 0.5F - (can.x + canWidth * 0.5F)) < 0.01F);
+
+    // After umbrellaSeconds it closes; trying again while it recharges says so.
+    h.step(umbrellaSeconds);
+    EXPECT(!h.match.canopy().isActive());
+    EXPECT(!h.match.openUmbrella());
+    EXPECT(h.match.message() == Match::Message::Recharging);
     return 0;
 }
 
@@ -292,9 +404,7 @@ int checkWavesAndPool()
     EXPECT(h.match.wave() == 2);
     EXPECT(h.match.pestsAlive() == rows * columns);
     EXPECT(h.pests().front()->y >= formationTop + waveTwoDrop);
-    for (int i = 0; i < maxDrops; ++i) {
-        EXPECT(h.match.fire());
-    }
+    EXPECT(h.match.fire());
     EXPECT(h.match.world().objects().size() <= objectCapacity);
 
     h.sprayEveryPest();
@@ -319,11 +429,11 @@ int checkRestartDropsStaleSpawn()
 {
     Harness h;
     h.killCan();
-    EXPECT(h.match.lives() == startingLives - 1);
+    EXPECT(h.match.lives() == h.startLives() - 1);
     h.step(0.5);
     h.match.restart();
     h.events.dispatch();
-    EXPECT(h.match.lives() == startingLives && h.match.canUp());
+    EXPECT(h.match.lives() == h.startLives() && h.match.canUp());
     EXPECT(h.match.pestsAlive() == rows * columns);
 
     // The first death's respawn, due now, belongs to the old match.
@@ -339,9 +449,10 @@ int checkRestartDropsStaleSpawn()
 
 int main()
 {
-    const int failures = checkRules() + checkStart() + checkMarchAndPause() + checkSprayScores() +
-                         checkSprayScoresOnce() + checkLadybugLeaves() + checkDropLimit() + checkSeedCostsLifeAndRespawns() + checkUmbrella() +
-                         checkWavesAndPool() + checkOverrun() + checkRestartDropsStaleSpawn();
+    const int failures = checkRules() + checkTitle() + checkStart() + checkMarchAndPause() + checkSprayScores() +
+                         checkSprayScoresOnce() + checkLadybugLeaves() + checkDropLimitAndHoldToSpray() +
+                         checkSeedCostsLifeAndRespawns() + checkUmbrella() + checkCanopyBlocksSeeds() + checkWavesAndPool() + checkOverrun() +
+                         checkRestartDropsStaleSpawn();
     if (failures != 0) {
         std::cerr << failures << " Garden Defense check(s) failed\n";
         return 1;

@@ -13,9 +13,9 @@
 
 class Engine;
 
-// The window side of Garden Defense: input through InputEvents and the
-// umbrella chord, pause, the pool counter and all drawing. The rules live in
-// GardenDefense::Match.
+// The window side of Garden Defense: the start screen, input through
+// InputEvents and the umbrella chord, pause, the pool counter and all
+// drawing. The rules live in GardenDefense::Match.
 class GardenDefenseGame final : public Game {
 public:
     GardenDefenseGame(Engine& engine, std::uint32_t seed);
@@ -38,6 +38,7 @@ private:
     void drawPests(SDL_Renderer* renderer) const;
     void drawCan(SDL_Renderer* renderer) const;
     void drawHud(SDL_Renderer* renderer) const;
+    void drawTitle(SDL_Renderer* renderer) const;
 
     Engine& engine_;
     GardenDefense::Match match_;
@@ -46,7 +47,12 @@ private:
     std::unordered_map<int, double> pressedAt_;
     bool paused_ = false;
     bool showPool_ = false;
+    // The level highlighted on the start screen.
+    int titleChoice_ = static_cast<int>(GardenDefense::Level::Easy);
     // Real time, for blinking that keeps going while paused.
     double realSeconds_ = 0.0;
+    // Until this real time, a tip that Left and Right were pressed too far
+    // apart to open the umbrella.
+    double tooSlowUntil_ = 0.0;
     Arcade::FramePacer pacer_{GardenDefense::loopHz};
 };

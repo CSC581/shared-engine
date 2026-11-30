@@ -12,8 +12,7 @@ namespace GardenDefense {
 
 namespace {
 
-constexpr Color dropColor{90, 170, 255};
-constexpr Color seedColor{196, 150, 82};
+constexpr Color dropColor{110, 200, 255};
 constexpr Color ladybugColor{225, 55, 55};
 constexpr std::array<Color, 4> petalColors{{
     {250, 140, 190}, {255, 220, 90}, {255, 255, 255}, {190, 150, 255},
@@ -39,6 +38,12 @@ Match::Match(EventManager& events, std::uint32_t seed)
     canMotion_ = &can_->add<Motion>();
     can_->add<Collider>(Collider::Kind::Trigger, seedLayer);
 
+    // The umbrella's canopy is its own trigger, the shape the game draws, so
+    // a seed is stopped where it meets the canopy rather than at the can.
+    canopy_ = &world_.create("canopy");
+    canopyTransform_ = &canopy_->add<Transform>(0.0F, canY - canopyRise, canopyWidth, canopyHeight);
+    canopy_->add<Collider>(Collider::Kind::Trigger, seedLayer);
+
     // The garden fence is a hidden trigger; the game draws the fence itself.
     fence_ = &world_.create("fence");
     fence_->add<Transform>(0.0F, gardenLineY, static_cast<float>(width), 4.0F);
@@ -48,7 +53,6 @@ Match::Match(EventManager& events, std::uint32_t seed)
     subscriptions_.push_back(events_.subscribe(Events::Collision, [this](const Event& event) { onCollision(event); }));
     subscriptions_.push_back(events_.subscribe(Events::Death, [this](const Event& event) { onDeath(event); }));
     subscriptions_.push_back(events_.subscribe(Events::Spawn, [this](const Event& event) { onSpawn(event); }));
-    restart();
 }
 
 Match::~Match()
@@ -58,22 +62,39 @@ Match::~Match()
     }
 }
 
-void Match::restart()
+// Ends whatever was under way: a spawn queued by the old match is dropped,
+// and its objects free their slots now, before a new formation needs them.
+void Match::clearMatch()
 {
     ++generation_;
     for (const auto& object : world_.objects()) {
-        if (object.get() != can_ && object.get() != fence_) {
+        if (object.get() != can_ && object.get() != canopy_ && object.get() != fence_) {
             world_.destroy(object->id());
         }
     }
-    // Frees the old match's slots now, before the new formation needs them.
     world_.flushDestroyed();
     can_->setActive(false);
+    canopy_->setActive(false);
+    messageSeconds_ = 0.0F;
+    hitFlash_ = 0.0F;
+}
+
+void Match::toTitle()
+{
+    clearMatch();
+    state_ = State::Title;
+}
+
+void Match::start(Level level)
+{
+    level_ = level;
+    clearMatch();
 
     state_ = State::Playing;
     wave_ = 1;
     score_ = 0;
-    lives_ = startingLives;
+    lives_ = difficulty().lives;
+    reload_ = 0.0F;
     shield_ = 0.0F;
     umbrella_ = 0.0F;
     cooldown_ = 0.0F;
@@ -96,6 +117,9 @@ void Match::update(const FrameTime& time)
         shield_ = std::max(0.0F, shield_ - dt);
         umbrella_ = std::max(0.0F, umbrella_ - dt);
         cooldown_ = std::max(0.0F, cooldown_ - dt);
+        reload_ = std::max(0.0F, reload_ - dt);
+        messageSeconds_ = std::max(0.0F, messageSeconds_ - dt);
+        hitFlash_ = std::max(0.0F, hitFlash_ - dt * 2.5F);
         if (state_ == State::Playing) {
             march(dt);
             dropSeed(dt);
@@ -107,6 +131,9 @@ void Match::update(const FrameTime& time)
     canMotion_->velocityX = canMove ? axis_ * canSpeed : 0.0F;
     world_.update(time);
     canTransform_->x = std::clamp(canTransform_->x, edgeMargin, width - edgeMargin - canWidth);
+    // The canopy follows the can, ready for the next collision pass.
+    canopy_->setActive(umbrella_ > 0.0F && can_->isActive());
+    canopyTransform_->x = canTransform_->x + (canWidth - canopyWidth) * 0.5F;
     cullStray();
 }
 
@@ -117,10 +144,11 @@ void Match::setMove(float axis)
 
 bool Match::fire()
 {
-    if (!can_->isActive() || state_ == State::Lost || state_ == State::Won ||
-        countActive("drop") >= maxDrops) {
+    if (!can_->isActive() || (state_ != State::Playing && state_ != State::WaveCleared) || reload_ > 0.0F ||
+        countActive("drop") >= difficulty().maxDrops) {
         return false;
     }
+    reload_ = sprayInterval;
     GameObject& drop = world_.create("drop");
     drop.add<Transform>(canTransform_->x + (canWidth - dropWidth) * 0.5F, canY - dropHeight, dropWidth, dropHeight);
     drop.add<Motion>(0.0F, -dropSpeed);
@@ -132,11 +160,17 @@ bool Match::fire()
 
 bool Match::openUmbrella()
 {
-    if (umbrella_ > 0.0F || cooldown_ > 0.0F || !can_->isActive() || state_ != State::Playing) {
+    if (umbrella_ > 0.0F || !can_->isActive() || state_ != State::Playing) {
+        return false;
+    }
+    if (cooldown_ > 0.0F) {
+        show(Message::Recharging);
         return false;
     }
     umbrella_ = umbrellaSeconds;
-    cooldown_ = umbrellaSeconds + umbrellaCooldown;
+    canopyTransform_->x = canTransform_->x + (canWidth - canopyWidth) * 0.5F;
+    canopy_->setActive(true);
+    cooldown_ = umbrellaSeconds + difficulty().umbrellaCooldown;
     return true;
 }
 
@@ -175,10 +209,15 @@ void Match::onCollision(const Event& event)
         // Out of play at once; the DeathEvent scores and removes it.
         second->setActive(false);
         events_.raise(Event(Events::Death).set("object", second->id()).set("cause", "sprayed"));
+    } else if (pair("seed", "canopy")) {
+        remove(*first);
+        ++blocked_;
+        show(Message::Blocked);
     } else if (pair("seed", "can")) {
         remove(*first);
         if (umbrella_ > 0.0F || shield_ > 0.0F) {
             ++blocked_;
+            show(Message::Blocked);
             return;
         }
         can_->setActive(false);
@@ -210,6 +249,9 @@ void Match::onDeath(const Event& event)
         }
         const Pest* pest = object->get<Pest>();
         score_ += pest != nullptr ? pointsForRow(pest->row) : ladybugPoints;
+        if (pest == nullptr) {
+            show(Message::Ladybug);
+        }
         scatter(*object->get<Transform>(), pest != nullptr ? pestColor(pest->row) : ladybugColor, splatsPerPest);
         object->setTag("sprayed");
         remove(*object);
@@ -239,6 +281,8 @@ void Match::onDeath(const Event& event)
         }
         can_->setActive(false);
         --lives_;
+        show(Message::Ouch);
+        hitFlash_ = 1.0F;
         scatter(*canTransform_, dropColor, splatsPerPest);
         if (lives_ <= 0) {
             state_ = State::Lost;
@@ -294,7 +338,7 @@ void Match::buildWave(int wave)
         }
     }
     // A moment's grace before the first seed.
-    seedTimer_ = seedInterval(wave, roll()) + 1.0F;
+    seedTimer_ = seedInterval(wave, roll(), difficulty()) + 1.5F;
 }
 
 void Match::march(float dt)
@@ -314,7 +358,8 @@ void Match::march(float dt)
         return;
     }
     const March step = marchStep(left, right, direction_,
-                                 marchSpeed(static_cast<int>(pests.size()), rows * columns, wave_), dt);
+                                 marchSpeed(static_cast<int>(pests.size()), rows * columns, wave_, difficulty()),
+                                 difficulty().stepDown, dt);
     direction_ = step.direction;
     for (Transform* transform : pests) {
         transform->x += step.dx;
@@ -333,8 +378,8 @@ void Match::dropSeed(float dt)
     if (seedTimer_ > 0.0F) {
         return;
     }
-    seedTimer_ = seedInterval(wave_, roll());
-    if (countActive("seed") >= maxSeeds) {
+    seedTimer_ = seedInterval(wave_, roll(), difficulty());
+    if (countActive("seed") >= difficulty().maxSeeds) {
         return;
     }
     // Only the lowest pest of a column can drop a seed past its neighbours.
@@ -361,9 +406,9 @@ void Match::dropSeed(float dt)
     const Transform& from = *droppers[std::uniform_int_distribution<std::size_t>(0, droppers.size() - 1)(rng_)];
     GameObject& seed = world_.create("seed");
     seed.add<Transform>(from.x + (pestWidth - seedWidth) * 0.5F, from.y + pestHeight, seedWidth, seedHeight);
-    seed.add<Motion>(0.0F, seedSpeed);
+    // Drawn by the game as a bright seed with an outline, so it stands out.
+    seed.add<Motion>(0.0F, difficulty().seedSpeed);
     seed.add<Collider>(Collider::Kind::Trigger, seedLayer);
-    seed.add<Renderable>(seedColor).layer = 3;
     seed.setActive(true);
 }
 
@@ -455,6 +500,12 @@ bool Match::spawnBit(float x, float y, float velocityX, float velocityY, Color c
     bit->add<Arcade::Lifetime>(world_, seconds);
     bit->setActive(true);
     return true;
+}
+
+void Match::show(Message message)
+{
+    message_ = message;
+    messageSeconds_ = GardenDefense::messageSeconds;
 }
 
 void Match::remove(GameObject& object)
