@@ -181,10 +181,17 @@ int checkCpuTurn()
     h.calm();
     EXPECT(h.match.fire(false));
     EXPECT(h.stepUntil([&] { return h.match.state() == Match::State::CpuAiming; }));
-    // The computer thinks, fires, and the turn comes back.
+    // The computer plans its shot as its turn starts, swings the cannon
+    // towards it while thinking, then fires exactly that shot.
+    const Shot before = h.match.shot(Side::Cpu);
     h.step(cpuThinkSeconds * 0.5);
     EXPECT(h.match.state() == Match::State::CpuAiming);
+    const Shot midway = h.match.shot(Side::Cpu);
+    EXPECT(midway.angle != before.angle || midway.power != before.power);
     EXPECT(h.stepUntil([&] { return h.match.state() == Match::State::Flying; }));
+    const Shot fired = h.match.shot(Side::Cpu);
+    h.step(0.2);
+    EXPECT(h.match.shot(Side::Cpu).angle == fired.angle && h.match.shot(Side::Cpu).power == fired.power);
     EXPECT(h.stepUntil([&] { return h.match.state() == Match::State::Aiming; }));
     EXPECT(h.match.turn() == Side::Player);
     // A miss counts towards the next aim's smaller error; a hit does not.

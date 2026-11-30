@@ -104,6 +104,8 @@ private:
     void splitChainShots();
     void cullStray();
     void endTurn();
+    // Starts `side`'s turn with fresh wind; the computer plans its shot here.
+    void beginTurn(Side side);
     void cpuTurn(float dt);
     void releaseGulls();
     void show(Outcome outcome);
@@ -132,6 +134,9 @@ private:
     float wind_ = 0.0F;
     int chainShotsLeft_ = chainShotsPerMatch;
     float cpuTimer_ = 0.0F;
+    // The computer's planned shot, and the aim its cannon swings from.
+    Shot cpuPlan_{};
+    Shot cpuFrom_{};
     int cpuMisses_ = 0;
     // Whether the shot in the air has hit the other ship yet.
     bool shotHit_ = false;

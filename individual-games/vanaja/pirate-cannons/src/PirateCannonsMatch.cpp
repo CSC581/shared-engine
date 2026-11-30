@@ -277,12 +277,9 @@ void Match::onSpawn(const Event& event)
     releaseGulls();
 
     // Rounds alternate who fires first.
-    turn_ = round_ % 2 == 1 ? Side::Player : Side::Cpu;
     cpuMisses_ = 0;
     shotHit_ = false;
-    wind_ = rollWind(roll());
-    state_ = turn_ == Side::Player ? State::Aiming : State::CpuAiming;
-    cpuTimer_ = cpuThinkSeconds;
+    beginTurn(round_ % 2 == 1 ? Side::Player : Side::Cpu);
 }
 
 void Match::launch(Side shooter, Shot shot, bool chain)
@@ -350,24 +347,43 @@ void Match::endTurn()
     if (turn_ == Side::Cpu && !shotHit_) {
         ++cpuMisses_;
     }
-    turn_ = other(turn_);
+    beginTurn(other(turn_));
+}
+
+void Match::beginTurn(Side side)
+{
+    turn_ = side;
     wind_ = rollWind(roll());
-    state_ = turn_ == Side::Player ? State::Aiming : State::CpuAiming;
+    if (side == Side::Player) {
+        state_ = State::Aiming;
+        return;
+    }
+    state_ = State::CpuAiming;
     cpuTimer_ = cpuThinkSeconds;
+    // The aim is worked out now, while no ball is flying, rather than on the
+    // frame it fires: the search is the slowest thing the game does, and a
+    // long launch frame would give the new ball a longer first step than
+    // simulate() assumed. It aims at a point beside your ship, closer with
+    // every miss.
+    const float error = aimError(cpuMisses_);
+    const float offset = error * (0.5F + 0.5F * roll()) * (roll() < 0.5F ? -1.0F : 1.0F);
+    const Rect target = shipBounds(Side::Player);
+    cpuFrom_ = shots_[index(Side::Cpu)];
+    cpuPlan_ = aimAt(Side::Cpu, target.x + target.width * 0.5F + offset, wind_);
 }
 
 void Match::cpuTurn(float dt)
 {
-    cpuTimer_ -= dt;
+    cpuTimer_ = std::max(0.0F, cpuTimer_ - dt);
+    // The cannon swings from its last aim to the planned one while thinking.
+    const float progress = 1.0F - cpuTimer_ / cpuThinkSeconds;
+    shots_[index(Side::Cpu)] = {cpuFrom_.angle + (cpuPlan_.angle - cpuFrom_.angle) * progress,
+                                cpuFrom_.power + (cpuPlan_.power - cpuFrom_.power) * progress};
     if (cpuTimer_ > 0.0F) {
         return;
     }
-    // Aims at a point beside your ship, closer with every miss.
-    const float error = aimError(cpuMisses_);
-    const float offset = error * (0.5F + 0.5F * roll()) * (roll() < 0.5F ? -1.0F : 1.0F);
-    const Rect target = shipBounds(Side::Player);
-    shots_[index(Side::Cpu)] = aimAt(Side::Cpu, target.x + target.width * 0.5F + offset, wind_);
-    launch(Side::Cpu, shots_[index(Side::Cpu)], false);
+    shots_[index(Side::Cpu)] = cpuPlan_;
+    launch(Side::Cpu, cpuPlan_, false);
 }
 
 void Match::releaseGulls()

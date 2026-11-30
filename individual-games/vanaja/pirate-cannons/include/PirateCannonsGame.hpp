@@ -46,8 +46,9 @@ private:
     std::vector<EventManager::SubscriptionId> subscriptions_;
     std::unordered_set<int> heldKeys_;
     std::unordered_map<int, double> pressedAt_;
-    // Space was pressed this frame. It fires a plain shot in update(), after
-    // the frame's chord event has had the chance to fire a chain shot.
+    // Space was pressed and has not fired yet. It waits up to the chord window
+    // in update(), so Left + Right pressed just after it still make a chain
+    // shot instead of a plain one.
     bool spaceQueued_ = false;
     bool paused_ = false;
     bool showPool_ = false;

@@ -112,8 +112,10 @@ void PirateCannonsGame::onInput(const Event& event)
         // part of a chord.
         if (pressed && !paused_ && event.getOr<std::string>("name", "") == "chain-shot" &&
             Arcade::pressedTogether({pressedAt(SDL_SCANCODE_LEFT), pressedAt(SDL_SCANCODE_RIGHT),
-                                     pressedAt(SDL_SCANCODE_SPACE)})) {
-            match_.fire(true);
+                                     pressedAt(SDL_SCANCODE_SPACE)}) &&
+            match_.fire(true)) {
+            // The Space that started the chord is not also a plain shot.
+            spaceQueued_ = false;
         }
         return;
     }
@@ -135,6 +137,7 @@ void PirateCannonsGame::onInput(const Event& event)
     case SDL_SCANCODE_P:
         engine_.gameTime().togglePause();
         paused_ = engine_.gameTime().isPaused();
+        spaceQueued_ = false;
         break;
     case SDL_SCANCODE_F3:
         showPool_ = !showPool_;
@@ -170,9 +173,11 @@ void PirateCannonsGame::update(const FrameTime& time, Engine& engine)
     const float angleAxis = (held(SDL_SCANCODE_UP) ? 1.0F : 0.0F) - (held(SDL_SCANCODE_DOWN) ? 1.0F : 0.0F);
     const float powerAxis = (held(SDL_SCANCODE_RIGHT) ? 1.0F : 0.0F) - (held(SDL_SCANCODE_LEFT) ? 1.0F : 0.0F);
     match_.adjustAim(angleAxis, powerAxis, static_cast<float>(time.dtSeconds));
-    // A chain shot fired this frame has already taken the turn, so this
-    // plain shot is then refused.
-    if (spaceQueued_) {
+    // A queued Space fires a plain shot once Left and Right can no longer
+    // join it in a chord: after the chord window, or at once if both are
+    // already held (this frame's chord event has then been decided).
+    const bool chordDecided = held(SDL_SCANCODE_LEFT) && held(SDL_SCANCODE_RIGHT);
+    if (spaceQueued_ && (chordDecided || realSeconds_ - pressedAt(SDL_SCANCODE_SPACE) >= Arcade::chordWindowSeconds)) {
         match_.fire(false);
         spaceQueued_ = false;
     }
