@@ -57,6 +57,10 @@ const char* outcomeText(Match::Outcome outcome)
         return "HIT!";
     case Match::Outcome::Splash:
         return "SPLASH";
+    case Match::Outcome::Skip:
+        return "SKIP!";
+    case Match::Outcome::Kraken:
+        return "THE KRAKEN GRABBED IT";
     case Match::Outcome::Rocks:
         return "THE ROCKS TOOK IT";
     case Match::Outcome::Gull:
@@ -130,9 +134,30 @@ void PirateCannonsGame::onInput(const Event& event)
     heldKeys_.insert(key);
     pressedAt_[key] = static_cast<double>(engine_.realTime().now()) / static_cast<double>(kNsPerSec);
 
+    if (match_.state() == Match::State::Title) {
+        // The start screen: Up/Down pick the level, Space or Enter sets sail.
+        if (key == SDL_SCANCODE_UP || key == SDL_SCANCODE_DOWN) {
+            titleChoice_ = (titleChoice_ + (key == SDL_SCANCODE_UP ? levels - 1 : 1)) % levels;
+        } else if (key == SDL_SCANCODE_SPACE || key == SDL_SCANCODE_RETURN) {
+            match_.start(static_cast<Level>(titleChoice_));
+        } else if (key == SDL_SCANCODE_ESCAPE) {
+            engine_.quit();
+        }
+        return;
+    }
+
     switch (key) {
     case SDL_SCANCODE_ESCAPE:
         engine_.quit();
+        break;
+    case SDL_SCANCODE_1:
+        match_.selectAmmo(Ammo::Round);
+        break;
+    case SDL_SCANCODE_2:
+        match_.selectAmmo(Ammo::Heavy);
+        break;
+    case SDL_SCANCODE_3:
+        match_.selectAmmo(Ammo::Skipper);
         break;
     case SDL_SCANCODE_P:
         engine_.gameTime().togglePause();
@@ -146,8 +171,11 @@ void PirateCannonsGame::onInput(const Event& event)
         spaceQueued_ = !paused_;
         break;
     case SDL_SCANCODE_R:
+        // Back to the start screen, one level up after a win.
         if (!paused_ && match_.state() == Match::State::MatchOver) {
-            match_.restart();
+            const bool won = match_.roundsWon(Side::Player) > match_.roundsWon(Side::Cpu);
+            titleChoice_ = std::min(static_cast<int>(match_.level()) + (won ? 1 : 0), levels - 1);
+            match_.toTitle();
         }
         break;
     default:
@@ -173,6 +201,7 @@ void PirateCannonsGame::update(const FrameTime& time, Engine& engine)
     const float angleAxis = (held(SDL_SCANCODE_UP) ? 1.0F : 0.0F) - (held(SDL_SCANCODE_DOWN) ? 1.0F : 0.0F);
     const float powerAxis = (held(SDL_SCANCODE_RIGHT) ? 1.0F : 0.0F) - (held(SDL_SCANCODE_LEFT) ? 1.0F : 0.0F);
     match_.adjustAim(angleAxis, powerAxis, static_cast<float>(time.dtSeconds));
+    match_.steer((held(SDL_SCANCODE_D) ? 1.0F : 0.0F) - (held(SDL_SCANCODE_A) ? 1.0F : 0.0F));
     // A queued Space fires a plain shot once Left and Right can no longer
     // join it in a chord: after the chord window, or at once if both are
     // already held (this frame's chord event has then been decided).
@@ -189,12 +218,18 @@ void PirateCannonsGame::render(SDL_Renderer* renderer) const
     drawScenery(renderer);
     drawShip(renderer, Side::Player);
     drawShip(renderer, Side::Cpu);
-    // Drawn over the hulls, so a sinking ship goes under.
+    drawKraken(renderer);
+    // Drawn over the hulls and tentacles, so a sinking ship and the
+    // tentacles' lower part are under water.
     drawSea(renderer);
     drawGulls(renderer);
     // Cannonballs, splinters, splashes and feathers: plain coloured boxes.
     renderWorld(renderer, match_.world());
     drawAim(renderer);
+    if (match_.state() == Match::State::Title) {
+        drawTitle(renderer);
+        return;
+    }
     drawHud(renderer);
     if (showPool_) {
         Arcade::poolCounter(renderer, 16.0F, 40.0F, match_.world(), gameplayReserve, match_.cosmeticsSkipped());
@@ -228,7 +263,7 @@ void PirateCannonsGame::drawScenery(SDL_Renderer* renderer) const
 
 void PirateCannonsGame::drawShip(SDL_Renderer* renderer, Side side) const
 {
-    const Rect bounds = shipBounds(side);
+    const Rect bounds{match_.shipX(side), shipY, shipWidth, shipHeight};
     const bool sinking =
         (match_.state() == Match::State::RoundOver || match_.state() == Match::State::MatchOver) &&
         match_.hp(side) == 0;
@@ -261,7 +296,7 @@ void PirateCannonsGame::drawShip(SDL_Renderer* renderer, Side side) const
     // The cannon points along this side's aim.
     if (!sinking) {
         const Shot& shot = match_.shot(side);
-        const float pivotX = muzzleX(side) + ballSize * 0.5F;
+        const float pivotX = muzzleX(side, x) + ballSize * 0.5F;
         const float pivotY = muzzleY() + ballSize * 0.5F + 6.0F;
         const float dx = (facingRight ? 1.0F : -1.0F) * std::cos(shot.angle * degrees);
         const float dy = -std::sin(shot.angle * degrees);
@@ -316,7 +351,7 @@ void PirateCannonsGame::drawAim(SDL_Renderer* renderer) const
     const float scale = 0.025F;
     for (int i = 1; i <= 8; ++i) {
         const float step = scale * static_cast<float>(i);
-        rect(renderer, muzzleX(Side::Player) + ballSize * 0.5F + velocity.x * step - 2.0F,
+        rect(renderer, muzzleX(Side::Player, match_.shipX(Side::Player)) + ballSize * 0.5F + velocity.x * step - 2.0F,
              muzzleY() + ballSize * 0.5F + velocity.y * step - 2.0F, 4.0F, 4.0F, cream);
     }
 }
@@ -324,7 +359,7 @@ void PirateCannonsGame::drawAim(SDL_Renderer* renderer) const
 void PirateCannonsGame::drawHud(SDL_Renderer* renderer) const
 {
     rect(renderer, 0.0F, 0.0F, static_cast<float>(width), 30.0F, {30, 45, 70});
-    text(renderer, 16.0F, 11.0F, "PIRATE CANNONS", cream);
+    text(renderer, 16.0F, 11.0F, std::string("PIRATE CANNONS - ") + match_.difficulty().name, cream);
     char line[96];
     std::snprintf(line, sizeof line, "ROUND %d   YOU %d - %d CPU", match_.round(), match_.roundsWon(Side::Player),
                   match_.roundsWon(Side::Cpu));
@@ -347,8 +382,34 @@ void PirateCannonsGame::drawHud(SDL_Renderer* renderer) const
     rect(renderer, 20.0F, seaY + 60.0F, 160.0F * power, 6.0F, {250, 200, 90});
     std::snprintf(line, sizeof line, "CHAIN SHOTS %d: LEFT+RIGHT+SPACE", match_.chainShotsLeft());
     text(renderer, 20.0F, seaY + 76.0F, line, match_.chainShotsLeft() > 0 ? ready : dim);
+
+    // Ammo: the selected one is bright.
+    const struct {
+        Ammo ammo;
+        const char* label;
+    } ammoChoices[] = {{Ammo::Round, "1 ROUND"}, {Ammo::Heavy, "2 HEAVY"}, {Ammo::Skipper, "3 SKIPPER"}};
+    float ammoX = 360.0F;
+    text(renderer, ammoX, seaY + 46.0F, "AMMO", cream);
+    for (const auto& choice : ammoChoices) {
+        std::string label = choice.label;
+        if (choice.ammo == Ammo::Heavy) {
+            label += " x" + std::to_string(match_.heavyShotsLeft());
+        }
+        const bool chosen = match_.ammo() == choice.ammo;
+        text(renderer, ammoX, seaY + 60.0F, chosen ? "[" + label + "]" : " " + label + " ",
+             chosen ? Color{250, 200, 90} : dim);
+        ammoX += 8.0F * static_cast<float>(label.size() + 3);
+    }
+
+    // The sail meter, while the computer's ball is coming.
+    if (match_.state() == Match::State::Flying && match_.turn() == Side::Cpu) {
+        const float sailShare = match_.sailLeft() / match_.difficulty().sailPerTurn;
+        text(renderer, 360.0F, seaY + 76.0F, "INCOMING! A/D TO STEER", match_.canSteer() ? alert : dim);
+        rect(renderer, 548.0F, seaY + 77.0F, 120.0F, 6.0F, {20, 40, 70});
+        rect(renderer, 548.0F, seaY + 77.0F, 120.0F * sailShare, 6.0F, crest);
+    }
     text(renderer, 20.0F, static_cast<float>(height) - 14.0F,
-         "UP/DOWN ANGLE  LEFT/RIGHT POWER  SPACE FIRE  P PAUSE  F3 POOL", dim);
+         "UP/DOWN ANGLE  LEFT/RIGHT POWER  SPACE FIRE  1/2/3 AMMO  A/D STEER  P PAUSE  F3 POOL", dim);
 
     switch (match_.state()) {
     case Match::State::Aiming:
@@ -370,9 +431,10 @@ void PirateCannonsGame::drawHud(SDL_Renderer* renderer) const
                match_.roundsWon(Side::Player) > match_.roundsWon(Side::Cpu) ? "YOU WIN THE MATCH!"
                                                                             : "THE CPU WINS THE MATCH",
                {30, 45, 70}, cream);
-        notice(renderer, 232.0F, "PRESS R TO PLAY AGAIN", {30, 45, 70}, cream);
+        notice(renderer, 232.0F, "PRESS R FOR THE START SCREEN", {30, 45, 70}, cream);
         break;
     case Match::State::Flying:
+    case Match::State::Title:
         break;
     }
     if (match_.outcomeSecondsLeft() > 0.0F && match_.state() != Match::State::MatchOver) {
@@ -383,4 +445,50 @@ void PirateCannonsGame::drawHud(SDL_Renderer* renderer) const
         shade(renderer, 0.0F, 30.0F, static_cast<float>(width), static_cast<float>(height) - 30.0F, ink, 140);
         notice(renderer, 260.0F, "PAUSED - PRESS P TO RESUME", {30, 45, 70}, cream);
     }
+}
+
+// A tentacle: segments that sway with real time, lighter suckers on the
+// inside edge. Its lower part is drawn over by the sea.
+void PirateCannonsGame::drawKraken(SDL_Renderer* renderer) const
+{
+    const Color skin{70, 130, 90};
+    const Color sucker{190, 220, 170};
+    for (const auto& object : match_.world().objects()) {
+        if (!object->isActive() || object->tag() != "kraken") {
+            continue;
+        }
+        const Transform& t = *object->get<Transform>();
+        for (int i = 0; i < 12; ++i) {
+            const float segmentY = t.y + 14.0F * static_cast<float>(i);
+            const float sway = 4.0F * static_cast<float>(std::sin(realSeconds_ * 2.0 + i * 0.6)) *
+                               (1.0F - static_cast<float>(i) / 12.0F);
+            const float narrow = i < 3 ? 6.0F - 2.0F * static_cast<float>(i) : 0.0F;
+            rect(renderer, t.x + sway + narrow, segmentY, t.width - 2.0F * narrow, 14.0F, skin);
+            if (i > 1 && i % 2 == 0) {
+                rect(renderer, t.x + sway + 3.0F, segmentY + 4.0F, 5.0F, 5.0F, sucker);
+            }
+        }
+    }
+}
+
+void PirateCannonsGame::drawTitle(SDL_Renderer* renderer) const
+{
+    shade(renderer, 0.0F, 0.0F, static_cast<float>(width), static_cast<float>(height), ink, 150);
+    notice(renderer, 70.0F, "PIRATE CANNONS", {30, 45, 70}, cream);
+    centeredText(renderer, 110.0F, "SINK THE COMPUTER'S SHIP BEFORE IT SINKS YOURS", dim);
+    centeredText(renderer, 150.0F, "CHOOSE YOUR OPPONENT", cream);
+    for (int i = 0; i < levels; ++i) {
+        const Difficulty& difficulty = difficultyFor(static_cast<Level>(i));
+        const bool chosen = i == titleChoice_;
+        const float y = 180.0F + 46.0F * static_cast<float>(i);
+        if (chosen) {
+            rect(renderer, 270.0F, y - 8.0F, 420.0F, 38.0F, {40, 90, 60});
+        }
+        centeredText(renderer, y, chosen ? std::string("> ") + difficulty.name + " <" : difficulty.name,
+                     chosen ? cream : dim);
+        centeredText(renderer, y + 14.0F, difficulty.blurb, chosen ? cream : dim);
+    }
+    centeredText(renderer, 340.0F, "UP/DOWN TO CHOOSE, SPACE TO SET SAIL", cream);
+    centeredText(renderer, 372.0F, "AIM WITH THE ARROWS, PICK AMMO WITH 1/2/3, AND STEER WITH A/D", dim);
+    centeredText(renderer, 388.0F, "WHILE THE COMPUTER'S SHOT IS IN THE AIR. WIN A MATCH TO FACE A SHARPER CAPTAIN.", dim);
 }

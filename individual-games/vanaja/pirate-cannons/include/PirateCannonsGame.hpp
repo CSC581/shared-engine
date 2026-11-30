@@ -13,9 +13,9 @@
 
 class Engine;
 
-// The window side of Pirate Cannons: input through InputEvents and the
-// chain-shot chord, pause, the pool counter and all drawing. The rules and
-// the computer opponent live in PirateCannons::Match.
+// The window side of Pirate Cannons: the start screen, input through
+// InputEvents and the chain-shot chord, pause, the pool counter and all
+// drawing. The rules and the computer opponent live in PirateCannons::Match.
 class PirateCannonsGame final : public Game {
 public:
     PirateCannonsGame(Engine& engine, std::uint32_t seed);
@@ -38,6 +38,8 @@ private:
     void drawShip(SDL_Renderer* renderer, PirateCannons::Side side) const;
     void drawSea(SDL_Renderer* renderer) const;
     void drawGulls(SDL_Renderer* renderer) const;
+    void drawKraken(SDL_Renderer* renderer) const;
+    void drawTitle(SDL_Renderer* renderer) const;
     void drawAim(SDL_Renderer* renderer) const;
     void drawHud(SDL_Renderer* renderer) const;
 
@@ -52,6 +54,8 @@ private:
     bool spaceQueued_ = false;
     bool paused_ = false;
     bool showPool_ = false;
+    // The level highlighted on the start screen.
+    int titleChoice_ = static_cast<int>(PirateCannons::Level::Normal);
     // Real time, for waves and wings that keep moving while paused.
     double realSeconds_ = 0.0;
     Arcade::FramePacer pacer_{PirateCannons::loopHz};

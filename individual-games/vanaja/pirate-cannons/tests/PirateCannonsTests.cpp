@@ -25,14 +25,19 @@ using namespace PirateCannons;
 constexpr std::int64_t frameNs = kNsPerSec / loopHz;
 
 // A match on a hand-stepped game timeline, run the way Engine::run runs it:
-// update, then dispatch.
+// update, then dispatch. Easy has no kraken, so a test's shot is not decided
+// by where a tentacle happens to be.
 struct Harness {
     ManualClock real;
     Timeline gameTime{real, kNsPerUs};
     EventManager events{gameTime};
     Match match{events, 11};
 
-    Harness() { events.dispatch(); }
+    explicit Harness(Level level = Level::Easy)
+    {
+        match.start(level);
+        events.dispatch();
+    }
 
     void step(double seconds)
     {
@@ -80,16 +85,18 @@ struct Harness {
     }
 
     // A cannonball fired by `shooter`, already touching `target`'s ship.
-    void ballOn(Side target, Side shooter)
+    void ballOn(Side target, Side shooter, Ammo ammo = Ammo::Round)
     {
-        const Rect hull = shipBounds(target);
         GameObject& ball = match.world().create("ball");
-        ball.add<Transform>(hull.x + hull.width * 0.5F, hull.y + 4.0F, ballSize, ballSize);
+        ball.add<Transform>(match.shipX(target) + shipWidth * 0.5F, shipY + 4.0F, ballSize, ballSize);
         ball.add<Collider>(Collider::Kind::Trigger, ballLayers);
-        ball.add<Cannonball>(shooter, false);
+        ball.add<Cannonball>(shooter, false, ammo);
         ball.setActive(true);
         step(1.0 / static_cast<double>(loopHz));
     }
+
+    // Plays turns until it is the player's turn to aim again.
+    bool untilPlayerAims() { return stepUntil([this] { return match.state() == Match::State::Aiming; }, 20.0); }
 
     int count(const char* tag) const
     {
@@ -123,26 +130,57 @@ int checkRules()
     // A following wind carries the ball further.
     EXPECT(simulate(x0, y0, v, 40.0F, y0 + ballSize).x > flight.x);
     // A flat shot from the player's ship meets the island on its way down.
-    EXPECT(simulate(muzzleX(Side::Player), muzzleY(), launchVelocity({15.0F, 450.0F}, Side::Player), 0.0F,
-                    seaY).hitIsland);
+    EXPECT(simulate(muzzleX(Side::Player, playerShipX), muzzleY(), launchVelocity({15.0F, 450.0F}, Side::Player),
+                    0.0F, seaY).hitIsland);
 
     // The computer's best shot clears the island and comes down on target.
     const Rect hull = shipBounds(Side::Player);
     const float target = hull.x + hull.width * 0.5F;
-    for (const float wind : {-maxWind, 0.0F, 35.0F}) {
-        const Shot shot = aimAt(Side::Cpu, target, wind);
-        const Flight aimed = simulate(muzzleX(Side::Cpu), muzzleY(), launchVelocity(shot, Side::Cpu), wind, shipY + 8.0F);
+    for (const float wind : {-60.0F, 0.0F, 35.0F}) {
+        const Shot shot = aimAt(Side::Cpu, cpuShipX, target, wind);
+        const Flight aimed =
+            simulate(muzzleX(Side::Cpu, cpuShipX), muzzleY(), launchVelocity(shot, Side::Cpu), wind, shipY + 8.0F);
         EXPECT(!aimed.hitIsland);
         EXPECT(std::abs(aimed.x + ballSize * 0.5F - target) < hull.width * 0.5F);
     }
 
-    EXPECT(aimError(0) == cpuStartError);
-    EXPECT(aimError(1) < aimError(0));
-    EXPECT(aimError(100) == cpuMinError);
-    EXPECT(rollWind(0.0F) == -maxWind && rollWind(1.0F) == maxWind);
+    // Harder levels aim closer, settle closer, blow harder and leave less
+    // room to dodge; only Easy has no kraken.
+    const Difficulty& easy = difficultyFor(Level::Easy);
+    const Difficulty& normal = difficultyFor(Level::Normal);
+    const Difficulty& hard = difficultyFor(Level::Hard);
+    EXPECT(easy.startError > normal.startError && normal.startError > hard.startError);
+    EXPECT(easy.minError > normal.minError && normal.minError > hard.minError);
+    EXPECT(easy.maxWind < normal.maxWind && normal.maxWind < hard.maxWind);
+    EXPECT(easy.sailPerTurn > normal.sailPerTurn && normal.sailPerTurn > hard.sailPerTurn);
+    EXPECT(!easy.kraken && normal.kraken && hard.kraken);
+    EXPECT(aimError(0, normal) == normal.startError);
+    EXPECT(aimError(1, normal) < aimError(0, normal));
+    EXPECT(aimError(100, normal) == normal.minError);
+    EXPECT(rollWind(0.0F, 50.0F) == -50.0F && rollWind(1.0F, 50.0F) == 50.0F);
+    EXPECT(ammoStats(Ammo::Heavy).damage == 2 && ammoStats(Ammo::Heavy).gravity > gravity);
+    EXPECT(ammoStats(Ammo::Round).damage == 1 && ammoStats(Ammo::Skipper).damage == 1);
     // The chain-shot chord counts only when all three keys went down together.
     EXPECT(Arcade::pressedTogether({5.0, 5.05, 5.18}));
     EXPECT(!Arcade::pressedTogether({1.0, 5.0, 5.05}));
+    return 0;
+}
+
+int checkTitle()
+{
+    ManualClock real;
+    Timeline gameTime(real, kNsPerUs);
+    EventManager events(gameTime);
+    Match match(events, 3);
+    events.dispatch();
+    // Nothing happens until a level is chosen.
+    EXPECT(match.state() == Match::State::Title);
+    EXPECT(!match.fire(false));
+    match.start(Level::Hard);
+    events.dispatch();
+    EXPECT(match.state() == Match::State::Aiming && match.level() == Level::Hard);
+    match.toTitle();
+    EXPECT(match.state() == Match::State::Title);
     return 0;
 }
 
@@ -165,7 +203,7 @@ int checkAimedShotHitsInTheWorld()
     Harness h;
     h.calm();
     const Rect hull = shipBounds(Side::Cpu);
-    h.aim(aimAt(Side::Player, hull.x + hull.width * 0.5F, h.match.wind()));
+    h.aim(aimAt(Side::Player, h.match.shipX(Side::Player), hull.x + hull.width * 0.5F, h.match.wind()));
     EXPECT(h.match.fire(false));
     EXPECT(h.match.state() == Match::State::Flying);
     EXPECT(!h.match.fire(false));
@@ -264,6 +302,93 @@ int checkChainShot()
     return 0;
 }
 
+int checkSteering()
+{
+    Harness h;
+    h.calm();
+    // Not on your own turn.
+    h.match.steer(1.0F);
+    h.step(0.5);
+    EXPECT(h.match.shipX(Side::Player) == playerShipX);
+    h.match.steer(0.0F);
+
+    EXPECT(h.match.fire(false));
+    EXPECT(h.stepUntil([&] { return h.match.turn() == Side::Cpu && h.match.state() == Match::State::Flying; }));
+    // While the computer's ball is in the air: as far as the sail allows.
+    const float sail = h.match.sailLeft();
+    EXPECT(sail == difficultyFor(Level::Easy).sailPerTurn);
+    EXPECT(h.match.canSteer());
+    h.match.steer(1.0F);
+    h.step(0.2);
+    const float moved = h.match.shipX(Side::Player) - playerShipX;
+    EXPECT(moved > 0.0F && std::abs(h.match.sailLeft() - (sail - moved)) < 0.01F);
+    h.step(3.0);
+    EXPECT(h.match.shipX(Side::Player) <= playerMaxX);
+    EXPECT(h.match.shipX(Side::Player) - playerShipX <= sail + 0.01F);
+    h.match.steer(0.0F);
+    return 0;
+}
+
+int checkHeavyAndSkipper()
+{
+    Harness h;
+    // A heavy ball does 2 damage.
+    h.ballOn(Side::Cpu, Side::Player, Ammo::Heavy);
+    EXPECT(h.match.hp(Side::Cpu) == shipHp - 2);
+
+    // Two heavy shots a round; after the last, the next shot is a round one.
+    h.calm();
+    EXPECT(h.match.selectAmmo(Ammo::Heavy));
+    EXPECT(h.match.fire(false));
+    EXPECT(h.match.heavyShotsLeft() == heavyShotsPerRound - 1);
+    EXPECT(h.untilPlayerAims());
+    EXPECT(h.match.ammo() == Ammo::Heavy);
+    EXPECT(h.match.fire(false));
+    EXPECT(h.match.heavyShotsLeft() == 0 && h.match.ammo() == Ammo::Round);
+    EXPECT(!h.match.selectAmmo(Ammo::Heavy));
+
+    // A skipper bounces off the water once, and the second touch ends it.
+    Harness s;
+    GameObject& ball = s.match.world().create("ball");
+    ball.add<Transform>(250.0F, seaY - ballSize + 2.0F, ballSize, ballSize);
+    Motion& motion = ball.add<Motion>(80.0F, 300.0F);
+    ball.add<Gravity>(gravity);
+    ball.add<Collider>(Collider::Kind::Trigger, ballLayers);
+    ball.add<Cannonball>(Side::Player, false, Ammo::Skipper);
+    ball.setActive(true);
+    s.step(1.0 / static_cast<double>(loopHz));
+    EXPECT(ball.isActive() && motion.velocityY < 0.0F);
+    EXPECT(s.match.outcome() == Match::Outcome::Skip);
+    EXPECT(s.stepUntil([&] { return !ball.isActive(); }, 3.0));
+    EXPECT(s.match.outcome() == Match::Outcome::Splash);
+    return 0;
+}
+
+int checkKraken()
+{
+    Harness easy;
+    EXPECT(easy.count("kraken") == 0);
+
+    Harness h(Level::Normal);
+    EXPECT(h.count("kraken") == 2);
+    GameObject* tentacle = h.match.world().findByTag("kraken");
+    const float startY = tentacle->get<Transform>()->y;
+    h.step(1.0);
+    EXPECT(tentacle->get<Transform>()->y != startY);
+
+    // A ball that meets a tentacle is spent.
+    const Transform& at = *tentacle->get<Transform>();
+    GameObject& ball = h.match.world().create("ball");
+    ball.add<Transform>(at.x + 4.0F, at.y + 4.0F, ballSize, ballSize);
+    ball.add<Collider>(Collider::Kind::Trigger, ballLayers);
+    ball.add<Cannonball>(Side::Player, false, Ammo::Round);
+    ball.setActive(true);
+    h.step(1.0 / static_cast<double>(loopHz));
+    EXPECT(!ball.isActive());
+    EXPECT(h.match.outcome() == Match::Outcome::Kraken);
+    return 0;
+}
+
 int checkRestartDropsStaleRound()
 {
     Harness h;
@@ -284,7 +409,8 @@ int checkRestartDropsStaleRound()
 
 int main()
 {
-    const int failures = checkRules() + checkStart() + checkAimedShotHitsInTheWorld() + checkCpuTurn() +
+    const int failures = checkRules() + checkTitle() + checkStart() + checkSteering() + checkHeavyAndSkipper() +
+                         checkKraken() + checkAimedShotHitsInTheWorld() + checkCpuTurn() +
                          checkRoundsAndPool() + checkChainShot() + checkRestartDropsStaleRound();
     if (failures != 0) {
         std::cerr << failures << " Pirate Cannons check(s) failed\n";
