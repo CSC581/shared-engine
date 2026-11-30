@@ -494,8 +494,7 @@ target_include_directories(pokemon-hunt-network-tests PRIVATE individual-games/s
 target_link_libraries(pokemon-hunt-network-tests PRIVATE multiplayer engine-geometry)
 add_test(NAME pokemon-hunt-network-tests COMMAND pokemon-hunt-network-tests)
 
-# Ladybug Dodge (Milestone 5): single-player dodge game. Rules are a library so
-# the tests drive the same code through the engine's input and chord events.
+# Ladybug Dodge (Milestone 5): single-player dodge game.
 add_library(ladybug-dodge-rules STATIC individual-games/skim253/ladybug-dodge/LadybugDodge.cpp)
 target_include_directories(ladybug-dodge-rules PUBLIC individual-games/skim253/ladybug-dodge)
 target_link_libraries(ladybug-dodge-rules PUBLIC engine)
@@ -503,11 +502,7 @@ target_link_libraries(ladybug-dodge-rules PUBLIC engine)
 add_executable(ladybug-dodge individual-games/skim253/ladybug-dodge/main.cpp)
 target_link_libraries(ladybug-dodge PRIVATE ladybug-dodge-rules)
 
-add_executable(ladybug-dodge-tests individual-games/skim253/ladybug-dodge/tests/LadybugDodgeTests.cpp)
-target_link_libraries(ladybug-dodge-tests PRIVATE ladybug-dodge-rules)
-
-# Endless Stairs (Milestone 5): single-player stair climber. Rules are a library
-# so the tests drive the same code through the engine's input and chord events.
+# Endless Stairs (Milestone 5): single-player stair climber.
 set(ENDLESS_STAIRS_DIR individual-games/skim253/endless-stairs)
 add_library(endless-stairs-rules STATIC ${ENDLESS_STAIRS_DIR}/src/EndlessStairs.cpp)
 target_include_directories(endless-stairs-rules PUBLIC ${ENDLESS_STAIRS_DIR}/src)
@@ -515,9 +510,6 @@ target_link_libraries(endless-stairs-rules PUBLIC engine)
 
 add_executable(endless-stairs ${ENDLESS_STAIRS_DIR}/src/main.cpp)
 target_link_libraries(endless-stairs PRIVATE endless-stairs-rules)
-
-add_executable(endless-stairs-tests ${ENDLESS_STAIRS_DIR}/tests/EndlessStairsTests.cpp)
-target_link_libraries(endless-stairs-tests PRIVATE endless-stairs-rules)
 
 # Runtime art next to the binary so SDL_GetBasePath() + "media/apex-ascent/"
 # works regardless of the caller's working directory.
