@@ -69,5 +69,4 @@ pacing, the drawing helpers and the `F3` pool counter come from `../common/`,
 which both Milestone 5 games share.
 
 The gameplay is in `GardenDefense::Match`, which has no SDL code, so the tests
-run without a window. Design notes are in
-[`docs/individual-games/vanaja/garden-defense-design.md`](../../../docs/individual-games/vanaja/garden-defense-design.md).
+run without a window.

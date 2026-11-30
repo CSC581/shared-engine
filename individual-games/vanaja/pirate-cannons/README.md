@@ -70,5 +70,4 @@ which both Milestone 5 games share.
 
 The gameplay and the computer's aim are in `PirateCannons::Match` and
 `PirateCannonsRules`, which have no SDL code, so the tests run without a
-window. Design notes are in
-[`docs/individual-games/vanaja/pirate-cannons-design.md`](../../../docs/individual-games/vanaja/pirate-cannons-design.md).
+window.
