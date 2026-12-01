@@ -7,7 +7,6 @@
 #include "GardenDefenseMatch.hpp"
 
 #include <cstdint>
-#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -32,8 +31,6 @@ public:
 private:
     void onInput(const Event& event);
     bool held(int scancode) const;
-    // Real seconds when the key last went down; 0 if never.
-    double pressedAt(int scancode) const;
     void drawGarden(SDL_Renderer* renderer) const;
     void drawPests(SDL_Renderer* renderer) const;
     void drawCan(SDL_Renderer* renderer) const;
@@ -44,7 +41,6 @@ private:
     GardenDefense::Match match_;
     std::vector<EventManager::SubscriptionId> subscriptions_;
     std::unordered_set<int> heldKeys_;
-    std::unordered_map<int, double> pressedAt_;
     bool paused_ = false;
     bool showPool_ = false;
     // The level highlighted on the start screen.
@@ -54,5 +50,8 @@ private:
     // Until this real time, a tip that Left and Right were pressed too far
     // apart to open the umbrella.
     double tooSlowUntil_ = 0.0;
+    // This frame, Left + Right (or A + D) ended up held without the umbrella
+    // chord, because the second key went down outside the chord window.
+    bool umbrellaMissed_ = false;
     Arcade::FramePacer pacer_{GardenDefense::loopHz};
 };

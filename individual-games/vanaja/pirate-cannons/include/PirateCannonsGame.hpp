@@ -7,7 +7,6 @@
 #include "PirateCannonsMatch.hpp"
 
 #include <cstdint>
-#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -32,8 +31,6 @@ public:
 private:
     void onInput(const Event& event);
     bool held(int scancode) const;
-    // Real seconds when the key last went down; 0 if never.
-    double pressedAt(int scancode) const;
     void drawScenery(SDL_Renderer* renderer) const;
     void drawShip(SDL_Renderer* renderer, PirateCannons::Side side) const;
     void drawSea(SDL_Renderer* renderer) const;
@@ -50,11 +47,12 @@ private:
     PirateCannons::Match match_;
     std::vector<EventManager::SubscriptionId> subscriptions_;
     std::unordered_set<int> heldKeys_;
-    std::unordered_map<int, double> pressedAt_;
     // Space was pressed and has not fired yet. It waits up to the chord window
     // in update(), so Left + Right pressed just after it still make a chain
     // shot instead of a plain one.
     bool spaceQueued_ = false;
+    // Real seconds when the queued Space went down.
+    double spaceQueuedAt_ = 0.0;
     bool paused_ = false;
     bool showPool_ = false;
     // The start screen's choice: 0 to 2 are one player at Easy, Normal or

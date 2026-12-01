@@ -126,9 +126,11 @@ GardenDefenseGame::GardenDefenseGame(Engine& engine, std::uint32_t seed)
     // Left and Right alone move the can; held together they would cancel
     // out, so pressed together they open the umbrella. A + D is the same
     // chord under its own name, because the engine reports each chord
-    // separately.
-    engine.registerChord("umbrella", {SDL_SCANCODE_LEFT, SDL_SCANCODE_RIGHT});
-    engine.registerChord("umbrella-ad", {SDL_SCANCODE_A, SDL_SCANCODE_D});
+    // separately. With the window, the engine only reports the chord when
+    // both keys went down close together, so turning around (Right pressed
+    // while Left is still held) is not a chord.
+    engine.registerChord("umbrella", {SDL_SCANCODE_LEFT, SDL_SCANCODE_RIGHT}, umbrellaWindowMs);
+    engine.registerChord("umbrella-ad", {SDL_SCANCODE_A, SDL_SCANCODE_D}, umbrellaWindowMs);
     subscriptions_.push_back(engine.events().subscribe(Events::Input, [this](const Event& event) { onInput(event); }));
 }
 
@@ -144,12 +146,6 @@ bool GardenDefenseGame::held(int scancode) const
     return heldKeys_.count(scancode) != 0;
 }
 
-double GardenDefenseGame::pressedAt(int scancode) const
-{
-    const auto it = pressedAt_.find(scancode);
-    return it == pressedAt_.end() ? 0.0 : it->second;
-}
-
 void GardenDefenseGame::onInput(const Event& event)
 {
     if (event.origin != 0) {
@@ -158,22 +154,11 @@ void GardenDefenseGame::onInput(const Event& event)
     const std::string kind = event.getOr<std::string>("kind", "");
     const bool pressed = event.getOr<std::string>("state", "") == "pressed";
     if (kind == "chord") {
-        // Key events come before chord events in a frame, so both press
-        // times are already recorded. Turning around (Right pressed while
-        // Left is still held) is not a chord.
         const std::string name = event.getOr<std::string>("name", "");
-        const bool together =
-            name == "umbrella"
-                ? Arcade::pressedTogether({pressedAt(SDL_SCANCODE_LEFT), pressedAt(SDL_SCANCODE_RIGHT)},
-                                          umbrellaWindowSeconds)
-                : name == "umbrella-ad" &&
-                      Arcade::pressedTogether({pressedAt(SDL_SCANCODE_A), pressedAt(SDL_SCANCODE_D)},
-                                              umbrellaWindowSeconds);
-        if (pressed && !paused_ && (name == "umbrella" || name == "umbrella-ad")) {
-            if (together) {
+        if (pressed && (name == "umbrella" || name == "umbrella-ad")) {
+            umbrellaMissed_ = false;
+            if (!paused_) {
                 match_.openUmbrella();
-            } else if (match_.state() == Match::State::Playing) {
-                tooSlowUntil_ = realSeconds_ + messageSeconds;
             }
         }
         return;
@@ -187,7 +172,12 @@ void GardenDefenseGame::onInput(const Event& event)
         return;
     }
     heldKeys_.insert(key);
-    pressedAt_[key] = static_cast<double>(engine_.realTime().now()) / static_cast<double>(kNsPerSec);
+    // The second key of a pair went down while the other was held. Key
+    // events come before chord events in a frame, so if no umbrella chord
+    // follows, update() shows that the keys were pressed too far apart.
+    umbrellaMissed_ = umbrellaMissed_ || (key == SDL_SCANCODE_LEFT && held(SDL_SCANCODE_RIGHT)) ||
+                      (key == SDL_SCANCODE_RIGHT && held(SDL_SCANCODE_LEFT)) ||
+                      (key == SDL_SCANCODE_A && held(SDL_SCANCODE_D)) || (key == SDL_SCANCODE_D && held(SDL_SCANCODE_A));
 
     if (match_.state() == Match::State::Title) {
         // The start screen: Up/Down pick the level, Space or Enter starts.
@@ -240,6 +230,10 @@ void GardenDefenseGame::update(const FrameTime& time, Engine& engine)
 {
     paused_ = engine.gameTime().isPaused();
     realSeconds_ = static_cast<double>(engine.realTime().now()) / static_cast<double>(kNsPerSec);
+    if (umbrellaMissed_ && !paused_ && match_.state() == Match::State::Playing) {
+        tooSlowUntil_ = realSeconds_ + messageSeconds;
+    }
+    umbrellaMissed_ = false;
     float axis = 0.0F;
     if (held(SDL_SCANCODE_LEFT) || held(SDL_SCANCODE_A)) {
         axis -= 1.0F;
