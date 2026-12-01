@@ -105,7 +105,7 @@ A chord is reported after the key events of the same frame, so a handler for the
 - **The chord window is optional and in real time.** A window of 0 keeps the Milestone 4 behavior, so earlier chords did not change. Timing in real milliseconds means pausing or slowing the game does not change how quickly keys must be pressed together.
 - **A chord pressed too slowly is not reported at all,** neither its press nor its release, so every release a game sees follows a press.
 
-**Known limitations:** a pool cannot grow, so its size must be chosen for the busiest moment. The pool cannot tell an old pointer from a new object after a slot is reused. Components, tags and containers still allocate on the heap, so frames are not allocation-free. Chords are keys held together; key sequences are not supported. The collision pass still compares every pair of colliders, so a game with many pooled objects, such as Pirate Cannons' rock blocks, pays for each of them every frame. The golf game is still on the Milestone 2 object model and does not build, so the build uses `-k`.
+**Known limitations:** a pool cannot grow, so its size must be chosen for the busiest moment. The pool cannot tell an old pointer from a new object after a slot is reused. Components, tags and containers still allocate on the heap, so frames are not allocation-free. Chords are keys held together; key sequences are not supported. The collision pass still compares every pair of colliders, so a game with many pooled objects, such as Pirate Cannons' rock blocks, pays for each of them every frame.
 
 <div style="page-break-before: always"></div>
 
