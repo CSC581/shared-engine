@@ -66,7 +66,7 @@ With two players, whoever's turn it is aims and fires with the arrows and
 | Requirement | Where it is met |
 | --- | --- |
 | Section 1: memory pool | Every object in a match comes from one pooled `World` of 256 slots (`World world_{objectCapacity}` in `PirateCannonsMatch.hpp`), including one object per rock block. Gameplay objects always fit; splinters, splashes and rock chips use `tryCreate()` and are skipped near the limit. `F3` shows the pool's use and the skipped count |
-| Section 2: input chord | `Left` + `Right` + `Space` is registered with `engine.registerChord`. Alone, `Left` and `Right` change the power and `Space` fires; pressed together (all within 0.2 s) they fire the chain shot |
+| Section 2: input chord | `Left` + `Right` + `Space` is registered with `engine.registerChord`. Alone, `Left` and `Right` change the power and `Space` fires; pressed together they fire the chain shot. The chord is registered with a 200 ms window, so the engine only reports it when all three keys go down within 0.2 s of each other |
 | Section 4: another game that is not a platformer | Gorillas-style artillery: turn-based angle and power with wind, terrain that shots blast apart, one hit to sink a ship and first to 3 points, for 1 player against the computer or 2 players |
 
 ## Engine features used

@@ -154,10 +154,6 @@ int checkRules()
     EXPECT(aimError(1, normal) < aimError(0, normal));
     EXPECT(aimError(100, normal) == normal.minError);
     EXPECT(rollWind(0.0F, 50.0F) == -50.0F && rollWind(1.0F, 50.0F) == 50.0F);
-
-    // The chain-shot chord counts only when all three keys went down together.
-    EXPECT(Arcade::pressedTogether({5.0, 5.05, 5.18}));
-    EXPECT(!Arcade::pressedTogether({1.0, 5.0, 5.05}));
     return 0;
 }
 

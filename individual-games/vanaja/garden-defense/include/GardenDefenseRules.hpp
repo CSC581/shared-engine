@@ -49,8 +49,9 @@ constexpr float dropSpeed = 600.0F;
 constexpr float seedWidth = 8.0F;
 constexpr float seedHeight = 14.0F;
 
-// The Left + Right chord: both keys within this window open the umbrella.
-constexpr double umbrellaWindowSeconds = 0.3;
+// The Left + Right chord: both keys within this many real milliseconds of
+// each other open the umbrella. The engine checks it (registerChord).
+constexpr std::uint64_t umbrellaWindowMs = 300;
 constexpr float umbrellaSeconds = 2.0F;
 // The open umbrella's canopy over the can, which is what blocks seeds.
 constexpr float canopyWidth = 78.0F;
