@@ -13,21 +13,21 @@ ctest --test-dir build --output-on-failure -E 'multiplayer-tests'
 
 ## What each part asked for and how we did it
 
-| Part | Milestone Requirements | What we built |
-| ---- | ---------------------- | ------------- |
-| 1 | A custom memory allocator in the engine: a pool allocator for some type of object, where the game designer chooses the object type and how many objects it holds, with that memory reserved up front. New games use it | `PoolAllocator<T>` reserves room for a chosen number of objects of any type when it is created, builds an object in a free slot when asked and takes the slot back when the object is destroyed. `World(capacity)` keeps its `GameObject`s in such a pool, while `World()` keeps the ordinary heap, so the Milestone 3 and 4 games did not change. A full pool never falls back to the heap: `tryCreate()` returns null and `create()` throws |
-| 2 | Input chords or key sequences, built on the input events, raising an event that does something different from the keys alone. Every key in the chord must already do something on its own | The engine's chord events from Milestone 4 gained an optional press window: `registerChord(name, keys, windowMs)` only reports the chord when all its keys went down within that many real milliseconds of each other, so holding one key and pressing another later is not the chord. Each game adds chords made of keys it already uses |
-| 3, 4 | Two more games on the engine that are not 2D platformers, playable, with a diff against our first game | Each of us built two games, each keeping its objects in a pooled `World`: Frostbrew Duel and Neon Siege (Harsha), Ladybug Dodge and Endless Stairs (Seojin), and Garden Defense and Pirate Cannons (Vanaja). Each game's README lists its controls and how it uses the engine; each write-up has the diff |
+| Part | Milestone Requirements                                                                                                                                                                                                 | What we built                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| ---- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1    | A custom memory allocator in the engine: a pool allocator for some type of object, where the game designer chooses the object type and how many objects it holds, with that memory reserved up front. New games use it | `PoolAllocator<T>` reserves room for a chosen number of objects of any type when it is created, builds an object in a free slot when asked and takes the slot back when the object is destroyed. `World(capacity)` keeps its `GameObject`s in such a pool, while `World()` keeps the ordinary heap, so the Milestone 3 and 4 games did not change. A full pool never falls back to the heap: `tryCreate()` returns null and `create()` throws |
+| 2    | Input chords or key sequences, built on the input events, raising an event that does something different from the keys alone. Every key in the chord must already do something on its own                              | The engine's chord events from Milestone 4 gained an optional press window: `registerChord(name, keys, windowMs)` only reports the chord when all its keys went down within that many real milliseconds of each other, so holding one key and pressing another later is not the chord. Each game adds chords made of keys it already uses                                                                                                     |
+| 3, 4 | Two more games on the engine that are not 2D platformers, playable, with a diff against our first game                                                                                                                 | Each of us built two games, each keeping its objects in a pooled `World`: Frostbrew Duel and Neon Siege (Harsha), Ladybug Dodge and Endless Stairs (Seojin), and Garden Defense and Pirate Cannons (Vanaja). Each game's README lists its controls and how it uses the engine; each write-up has the diff                                                                                                                                     |
 
 ### How to see each part
 
 The commands assume the build step above has been run.
 
-| Part | Harsha: Frostbrew Duel, Neon Siege | Seojin: Ladybug Dodge, Endless Stairs | Vanaja: Garden Defense, Pirate Cannons |
-| ---- | ---------------------------------- | ------------------------------------- | -------------------------------------- |
-| 1 | Neon Siege's HUD shows `OBJECTS n / 237`; Frostbrew Duel keeps penguins, flasks and effects in `World(128)` | Each HUD shows `pool n / 64` (Ladybug Dodge) and `pool n / 30` (Endless Stairs) | `F3` in either game shows the pool (160 and 256 slots) and how many effects were skipped near the limit |
-| 2 | Neon Siege: `A` + `D` or `Left` + `Right`, pressed within 100 ms, raise a shield. Frostbrew Duel: holding `Up` + `Down` shows the start of the throw | Ladybug Dodge: `W` + `D`, `W` + `A`, `S` + `D` and `S` + `A` move diagonally. Endless Stairs: `A` + `Space` and `D` + `Space` turn and climb in one press | Garden Defense: `Left` + `Right` pressed together open an umbrella against seeds. Pirate Cannons: `Left` + `Right` + `Space` fire a chain shot that splits in three |
-| 3, 4 | `./build/frostbrew-duel`, a two-player potion artillery duel on a snowfield that craters; `./build/neon-siege`, a wave shooter with a boss | `./build/ladybug-dodge`, dodge the enemies and fire beams with a power-up; `./build/endless-stairs`, an endless stair climb | `./build/garden-defense`, Space Invaders with pests marching on a garden; `./build/pirate-cannons`, Gorillas-style artillery between pirate ships over rocks that blast apart, against the computer or a second player |
+| Part | Harsha: Frostbrew Duel, Neon Siege                                                                                                                   | Seojin: Ladybug Dodge, Endless Stairs                                                                                                                     | Vanaja: Garden Defense, Pirate Cannons                                                                                                                                                                                 |
+| ---- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1    | Neon Siege's HUD shows `OBJECTS n / 237`; Frostbrew Duel keeps penguins, flasks and effects in `World(128)`                                          | Each HUD shows `pool n / 64` (Ladybug Dodge) and `pool n / 30` (Endless Stairs)                                                                           | `F3` in either game shows the pool (160 and 256 slots) and how many effects were skipped near the limit                                                                                                                |
+| 2    | Neon Siege: `A` + `D` or `Left` + `Right`, pressed within 100 ms, raise a shield. Frostbrew Duel: holding `Up` + `Down` shows the start of the throw | Ladybug Dodge: `W` + `D`, `W` + `A`, `S` + `D` and `S` + `A` move diagonally. Endless Stairs: `A` + `Space` and `D` + `Space` turn and climb in one press | Garden Defense: `Left` + `Right` pressed together open an umbrella against seeds. Pirate Cannons: `Left` + `Right` + `Space` fire a chain shot that splits in three                                                    |
+| 3, 4 | `./build/frostbrew-duel`, a two-player potion artillery duel on a snowfield that craters; `./build/neon-siege`, a wave shooter with a boss           | `./build/ladybug-dodge`, dodge the enemies and fire beams with a power-up; `./build/endless-stairs`, an endless stair climb                               | `./build/garden-defense`, Space Invaders with pests marching on a garden; `./build/pirate-cannons`, Gorillas-style artillery between pirate ships over rocks that blast apart, against the computer or a second player |
 
 The engine's own demos also show each part: `./build/memory-demo` for 1, where Space spawns 20 objects, F fills the 200-slot pool and R clears it; and `./build/events-demo` for 2, where Shift + J raises a chord event.
 
@@ -55,15 +55,15 @@ The engine's own demos also show each part: `./build/memory-demo` for 1, where S
 
 ### Pool allocation (`PoolAllocator.hpp`, `World.hpp`)
 
-| Function | Meaning |
-| -------- | ------- |
-| `World world(capacity)` | A world with exactly `capacity` `GameObject` slots, reserved now. `World()` keeps using the heap |
-| `world.tryCreate(tag)` | An inactive object in a free slot, or null when the pool is full |
-| `world.create(tag)` | The same, returned by reference; throws `std::bad_alloc` when the pool is full |
-| `world.destroy(id)` | Queues the object for removal. It keeps its slot until `flushDestroyed()` |
-| `world.flushDestroyed()` | Destroys the queued objects and their components and frees their slots. `world.update()` calls it at the end of every frame |
-| `world.objectCapacity()` | The number of slots, or 0 for a heap world |
-| `world.objects().size()` | The slots in use, counting inactive objects and objects waiting to be removed |
+| Function                       | Meaning                                                                                                                                                                                                          |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `World world(capacity)`        | A world with exactly `capacity` `GameObject` slots, reserved now. `World()` keeps using the heap                                                                                                                 |
+| `world.tryCreate(tag)`         | An inactive object in a free slot, or null when the pool is full                                                                                                                                                 |
+| `world.create(tag)`            | The same, returned by reference; throws `std::bad_alloc` when the pool is full                                                                                                                                   |
+| `world.destroy(id)`            | Queues the object for removal. It keeps its slot until `flushDestroyed()`                                                                                                                                        |
+| `world.flushDestroyed()`       | Destroys the queued objects and their components and frees their slots. `world.update()` calls it at the end of every frame                                                                                      |
+| `world.objectCapacity()`       | The number of slots, or 0 for a heap world                                                                                                                                                                       |
+| `world.objects().size()`       | The slots in use, counting inactive objects and objects waiting to be removed                                                                                                                                    |
 | `PoolAllocator<T> pool(count)` | A pool for any type `T`, on its own. `pool.create(args...)` builds a `T` in a free slot, or returns null when full; `pool.destroy(pointer)` destroys it and frees the slot; `size()` and `capacity()` count them |
 
 ```cpp
@@ -75,22 +75,22 @@ if (GameObject* bullet = world.tryCreate("bullet")) {
 }
 ```
 
-| Rule | Behavior |
-| ---- | -------- |
-| Pool full | No heap fallback and no growth. A game decides what to skip |
-| Capacity | Must be positive; one too large to address throws `std::length_error` |
-| Bad pointers | `PoolAllocator::destroy()` rejects null, foreign, misaligned and already-freed pointers with `std::invalid_argument` |
-| Threads | Creating and destroying belong to the thread that owns the pool. `World::destroy()` is still safe from any thread, since it only queues |
-| What is pooled | The `GameObject`s themselves. Their components, tags and containers still use the heap |
+| Rule           | Behavior                                                                                                                                |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| Pool full      | No heap fallback and no growth. A game decides what to skip                                                                             |
+| Capacity       | Must be positive; one too large to address throws `std::length_error`                                                                   |
+| Bad pointers   | `PoolAllocator::destroy()` rejects null, foreign, misaligned and already-freed pointers with `std::invalid_argument`                    |
+| Threads        | Creating and destroying belong to the thread that owns the pool. `World::destroy()` is still safe from any thread, since it only queues |
+| What is pooled | The `GameObject`s themselves. Their components, tags and containers still use the heap                                                  |
 
 Only the part of the pool that depends on the type is in the header; the storage it shares lives in `src/PoolAllocator.cpp`, in the `engine-memory` library, which `engine` and `engine-geometry` link for you.
 
-**Reference:** Course Memory lecture (pool allocation, slide 7; alignment, slides 8–15).
+**Reference:** Course Memory lecture (pool allocation, alignment).
 
 ### Chords (`Engine.hpp`, `Input.hpp`)
 
-| Function | Meaning |
-| -------- | ------- |
+| Function                                         | Meaning                                                                                                                                                                                                                                        |
+| ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `engine.registerChord(name, keys, windowMs = 0)` | Raises an `InputEvent` with `kind = "chord"`, `name` and `state = "pressed"` when every key is held, and `"released"` when one is let go. With `windowMs` above 0, the keys must also go down within that many real milliseconds of each other |
 
 A chord is reported after the key events of the same frame, so a handler for the chord can already see which keys were pressed. A game listens for chords the same way as for keys, through `Events::Input`. Two chords that share a key need different names, because each one reports its own press and release.
@@ -115,4 +115,4 @@ A chord is reported after the key events of the same frame, so a handler for the
 
 ![Pool slot flow](docs/pool-flow.svg)
 
-<sub> **Disclaimer:** The team designed and wrote code, but also used LLMs such as Claude Sonnet 5 and ChatGPT 5.6 Terra to help restructure the code and refactor the components when in need.</sub>
+<sub> **Disclaimer:** The team designed and wrote code, but also used LLMs such as Claude Sonnet 5.5 and ChatGPT 5.6 Terra to help restructure the code and refactor the components when in need.</sub>
