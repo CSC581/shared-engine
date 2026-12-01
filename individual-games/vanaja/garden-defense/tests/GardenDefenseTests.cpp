@@ -170,12 +170,6 @@ int checkRules()
     // open plus a few seconds.
     EXPECT(easy.umbrellaCooldown < normal.umbrellaCooldown && normal.umbrellaCooldown < hard.umbrellaCooldown);
     EXPECT(easy.umbrellaCooldown <= umbrellaSeconds);
-
-    // A chord counts only when its keys went down within the window; the
-    // umbrella allows a little longer.
-    EXPECT(Arcade::pressedTogether({10.0, 10.15}));
-    EXPECT(!Arcade::pressedTogether({10.0, 10.3}));
-    EXPECT(Arcade::pressedTogether({10.0, 10.25}, umbrellaWindowSeconds));
     return 0;
 }
 

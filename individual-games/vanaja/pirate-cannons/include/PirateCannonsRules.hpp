@@ -72,8 +72,10 @@ constexpr float roundBreakSeconds = 3.0F;
 constexpr float sinkSeconds = 2.0F;
 
 // The Left + Right + Space chord: a ball that splits in three at its peak,
-// twice per match for each side.
+// twice per match for each side. All three keys must go down within this
+// many real milliseconds of each other; the engine checks it (registerChord).
 constexpr int chainShotsPerMatch = 2;
+constexpr std::uint64_t chainShotWindowMs = 200;
 constexpr float chainSpread = 0.18F;
 
 constexpr float cpuThinkSeconds = 1.2F;

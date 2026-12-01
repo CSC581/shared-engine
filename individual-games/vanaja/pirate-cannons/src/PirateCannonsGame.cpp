@@ -78,8 +78,10 @@ PirateCannonsGame::PirateCannonsGame(Engine& engine, std::uint32_t seed)
 {
     engine.setClearColor(sky);
     // Left and Right alone set the power and Space fires; all three pressed
-    // together fire the chain shot instead.
-    engine.registerChord("chain-shot", {SDL_SCANCODE_LEFT, SDL_SCANCODE_RIGHT, SDL_SCANCODE_SPACE});
+    // together fire the chain shot instead. With the window, a Space still
+    // held from the last shot is not part of a chord.
+    engine.registerChord("chain-shot", {SDL_SCANCODE_LEFT, SDL_SCANCODE_RIGHT, SDL_SCANCODE_SPACE},
+                         chainShotWindowMs);
     subscriptions_.push_back(engine.events().subscribe(Events::Input, [this](const Event& event) { onInput(event); }));
 }
 
@@ -93,12 +95,6 @@ PirateCannonsGame::~PirateCannonsGame()
 bool PirateCannonsGame::held(int scancode) const
 {
     return heldKeys_.count(scancode) != 0;
-}
-
-double PirateCannonsGame::pressedAt(int scancode) const
-{
-    const auto it = pressedAt_.find(scancode);
-    return it == pressedAt_.end() ? 0.0 : it->second;
 }
 
 const char* PirateCannonsGame::name(Side side) const
@@ -117,13 +113,7 @@ void PirateCannonsGame::onInput(const Event& event)
     const std::string kind = event.getOr<std::string>("kind", "");
     const bool pressed = event.getOr<std::string>("state", "") == "pressed";
     if (kind == "chord") {
-        // Key events come before chord events in a frame, so all three press
-        // times are recorded. A Space still held from the last shot is not
-        // part of a chord.
-        if (pressed && !paused_ && event.getOr<std::string>("name", "") == "chain-shot" &&
-            Arcade::pressedTogether({pressedAt(SDL_SCANCODE_LEFT), pressedAt(SDL_SCANCODE_RIGHT),
-                                     pressedAt(SDL_SCANCODE_SPACE)}) &&
-            match_.fire(true)) {
+        if (pressed && !paused_ && event.getOr<std::string>("name", "") == "chain-shot" && match_.fire(true)) {
             // The Space that started the chord is not also a plain shot.
             spaceQueued_ = false;
         }
@@ -138,7 +128,6 @@ void PirateCannonsGame::onInput(const Event& event)
         return;
     }
     heldKeys_.insert(key);
-    pressedAt_[key] = static_cast<double>(engine_.realTime().now()) / static_cast<double>(kNsPerSec);
 
     if (match_.state() == Match::State::Title) {
         // The start screen: Up/Down pick one player at a level, or two
@@ -171,6 +160,7 @@ void PirateCannonsGame::onInput(const Event& event)
         break;
     case SDL_SCANCODE_SPACE:
         spaceQueued_ = !paused_;
+        spaceQueuedAt_ = static_cast<double>(engine_.realTime().now()) / static_cast<double>(kNsPerSec);
         break;
     case SDL_SCANCODE_R:
         // Back to the start screen; against the computer, one level up after
@@ -213,7 +203,8 @@ void PirateCannonsGame::update(const FrameTime& time, Engine& engine)
     // join it in a chord: after the chord window, or at once if both are
     // already held (this frame's chord event has then been decided).
     const bool chordDecided = held(SDL_SCANCODE_LEFT) && held(SDL_SCANCODE_RIGHT);
-    if (spaceQueued_ && (chordDecided || realSeconds_ - pressedAt(SDL_SCANCODE_SPACE) >= Arcade::chordWindowSeconds)) {
+    const double windowSeconds = static_cast<double>(chainShotWindowMs) / 1000.0;
+    if (spaceQueued_ && (chordDecided || realSeconds_ - spaceQueuedAt_ >= windowSeconds)) {
         match_.fire(false);
         spaceQueued_ = false;
     }

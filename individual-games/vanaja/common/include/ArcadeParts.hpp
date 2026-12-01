@@ -6,11 +6,9 @@
 #include "TimeUnits.hpp"
 #include "World.hpp"
 
-#include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
-#include <initializer_list>
 #include <thread>
 
 // Small pieces Garden Defense and Pirate Cannons both use. SDL-free, so each
@@ -63,22 +61,6 @@ inline bool cosmeticSlotFree(const World& world, const char* tag, std::size_t ga
         cosmetics += object->tag() == tag ? 1 : 0;
     }
     return cosmetics + gameplayReserve < capacity;
-}
-
-// The engine reports a chord whenever all its keys are held, however long
-// ago each went down. A chord counts as pressed together only when its keys'
-// press times (in seconds) all fall within this window, so turning around
-// with Left still held, or a Space still held from the last shot, does not
-// set it off.
-constexpr double chordWindowSeconds = 0.2;
-
-inline bool pressedTogether(std::initializer_list<double> pressTimes, double window = chordWindowSeconds)
-{
-    if (pressTimes.size() == 0) {
-        return false;
-    }
-    const auto [earliest, latest] = std::minmax(pressTimes);
-    return latest - earliest <= window;
 }
 
 // Engine::run has no frame cap. Called once per frame from handleInput, this

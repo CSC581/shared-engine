@@ -65,7 +65,7 @@ cmake --build build --target garden-defense garden-defense-tests -j 4
 | Requirement | Where it is met |
 | --- | --- |
 | Section 1: memory pool | Every object in a match comes from one pooled `World` of 160 slots (`World world_{objectCapacity}` in `GardenDefenseMatch.hpp`). Gameplay objects always fit; splats and petals use `tryCreate()` and are skipped near the limit. `F3` shows the pool's use and the skipped count |
-| Section 2: input chord | `Left` + `Right` (and `A` + `D`) are registered with `engine.registerChord`. Alone, each key moves the can; together they would cancel out, so the chord opens the umbrella instead. Both keys must go down within 0.3 s, so turning around does not open it |
+| Section 2: input chord | `Left` + `Right` (and `A` + `D`) are registered with `engine.registerChord`. Alone, each key moves the can; together they would cancel out, so the chord opens the umbrella instead. The chord is registered with a 300 ms window, so the engine only reports it when both keys go down within 0.3 s of each other and turning around does not open it |
 | Section 3: a second game that is not a platformer | One level of Space Invaders with a second wave and three difficulty levels: rows of pests that move across and down, and a can that moves and fires |
 
 ## Engine features used
