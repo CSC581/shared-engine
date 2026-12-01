@@ -38,8 +38,11 @@ private:
     void drawShip(SDL_Renderer* renderer, PirateCannons::Side side) const;
     void drawSea(SDL_Renderer* renderer) const;
     void drawGulls(SDL_Renderer* renderer) const;
-    void drawKraken(SDL_Renderer* renderer) const;
+    void drawRocks(SDL_Renderer* renderer) const;
+    void drawBlasts(SDL_Renderer* renderer) const;
     void drawTitle(SDL_Renderer* renderer) const;
+    // "YOU" and "CPU", or "PLAYER 1" and "PLAYER 2".
+    const char* name(PirateCannons::Side side) const;
     void drawAim(SDL_Renderer* renderer) const;
     void drawHud(SDL_Renderer* renderer) const;
 
@@ -54,8 +57,9 @@ private:
     bool spaceQueued_ = false;
     bool paused_ = false;
     bool showPool_ = false;
-    // The level highlighted on the start screen.
-    int titleChoice_ = static_cast<int>(PirateCannons::Level::Normal);
+    // The start screen's choice: 0 to 2 are one player at Easy, Normal or
+    // Hard; 3 is two players.
+    int titleChoice_ = 1;
     // Real time, for waves and wings that keep moving while paused.
     double realSeconds_ = 0.0;
     Arcade::FramePacer pacer_{PirateCannons::loopHz};

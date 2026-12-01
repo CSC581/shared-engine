@@ -12,14 +12,15 @@ namespace {
 
 constexpr Color ballColor{30, 30, 35};
 constexpr Color chainBallColor{70, 70, 90};
-constexpr Color heavyBallColor{120, 30, 30};
-constexpr Color skipperBallColor{200, 160, 60};
 constexpr Color woodColor{150, 100, 60};
 constexpr Color rockColor{140, 132, 120};
 constexpr Color spray{205, 232, 255};
 constexpr Color featherColor{245, 245, 245};
-constexpr Color inkColor{60, 120, 80};
 constexpr float outcomeSeconds = 1.2F;
+constexpr float blastSeconds = 0.5F;
+// A blast this close to a hull sinks it: a little inside the blast itself,
+// so a near miss on the rocks beside a ship does not count.
+constexpr float sinkingReach = blastRadius * 0.75F;
 constexpr int sinkingBits = 90;
 constexpr float twoPi = 6.2831853F;
 
@@ -28,23 +29,7 @@ std::int64_t ticsFor(float seconds)
     return static_cast<std::int64_t>(static_cast<double>(seconds) * kGameTicsPerSecond);
 }
 
-Color colorFor(Ammo ammo, bool chain)
-{
-    if (chain) {
-        return chainBallColor;
-    }
-    switch (ammo) {
-    case Ammo::Heavy:
-        return heavyBallColor;
-    case Ammo::Skipper:
-        return skipperBallColor;
-    case Ammo::Round:
-        break;
-    }
-    return ballColor;
-}
-
-// The gulls' flight paths: two back and forth, two circling over the island.
+// The gulls' flight paths: two back and forth, two circling over the rocks.
 struct GullPath {
     bool circular;
     PathMover::Linear linear;
@@ -53,11 +38,19 @@ struct GullPath {
 };
 
 constexpr GullPath gullPaths[gulls] = {
-    {false, {300.0F, 170.0F, 640.0F, 170.0F}, {}, 90.0F},
-    {false, {650.0F, 235.0F, 310.0F, 235.0F}, {}, 70.0F},
-    {true, {}, {455.0F, 190.0F, 55.0F}, 80.0F},
-    {true, {}, {470.0F, 110.0F, 80.0F}, 60.0F},
+    {false, {300.0F, 150.0F, 640.0F, 150.0F}, {}, 90.0F},
+    {false, {650.0F, 205.0F, 310.0F, 205.0F}, {}, 70.0F},
+    {true, {}, {455.0F, 170.0F, 55.0F}, 80.0F},
+    {true, {}, {470.0F, 95.0F, 80.0F}, 60.0F},
 };
+
+// Distance from (x, y) to the nearest point of `box`.
+float distanceTo(const Rect& box, float x, float y)
+{
+    const float dx = x - std::clamp(x, box.x, box.x + box.width);
+    const float dy = y - std::clamp(y, box.y, box.y + box.height);
+    return std::sqrt(dx * dx + dy * dy);
+}
 
 } // namespace
 
@@ -67,47 +60,27 @@ Match::Match(EventManager& events, std::uint32_t seed)
     world_.setEventManager(&events_);
 
     // Ships first: a ball touching a ship and the sea in one frame reports
-    // the ship first, so a hit at the waterline counts. Only your ship moves.
-    for (const Side side : {Side::Player, Side::Cpu}) {
+    // the ship first, so a hit at the waterline counts. Each can steer.
+    for (const Side side : {Side::Left, Side::Right}) {
         GameObject& ship = world_.create("ship");
-        const Rect bounds = shipBounds(side);
-        ship.add<Transform>(bounds.x, bounds.y, bounds.width, bounds.height);
+        ship.add<Transform>(startShipX(side), shipY, shipWidth, shipHeight);
         ship.add<Ship>(side);
-        if (side == Side::Player) {
-            playerMotion_ = &ship.add<Motion>();
-        }
+        shipMotion_[index(side)] = &ship.add<Motion>();
         ship.add<Collider>(Collider::Kind::Trigger, shipLayer);
         ship.setActive(true);
         ships_[index(side)] = &ship;
     }
 
-    // The island and the sea are hidden triggers; the game draws them.
-    GameObject& island = world_.create("island");
-    island.add<Transform>(islandX, islandY, islandWidth, islandHeight);
-    island.add<Collider>(Collider::Kind::Trigger, islandLayer);
-    island.setActive(true);
-
+    // The sea is a hidden trigger; the game draws it.
     GameObject& sea = world_.create("sea");
     sea.add<Transform>(0.0F, seaY, static_cast<float>(width), height - seaY);
     sea.add<Collider>(Collider::Kind::Trigger, seaLayer);
     sea.setActive(true);
 
-    // The tentacles rise and sink on PathMover paths, out of step with each
-    // other. Made after the sea, so a ball touching both at the surface is a
-    // splash. Active only on levels with a kraken.
-    for (std::size_t i = 0; i < kraken_.size(); ++i) {
-        const float from = i == 0 ? krakenLowY : krakenHighY;
-        const float to = i == 0 ? krakenHighY : krakenLowY;
-        GameObject& tentacle = world_.create("kraken");
-        tentacle.add<Transform>(krakenX[i], from, krakenWidth, krakenHeight);
-        tentacle.add<PathMover>(PathMover::Linear{krakenX[i], from, krakenX[i], to}, krakenSpeed);
-        tentacle.add<Collider>(Collider::Kind::Trigger, krakenLayer);
-        kraken_[i] = &tentacle;
-    }
-
     subscriptions_.push_back(events_.subscribe(Events::Collision, [this](const Event& event) { onCollision(event); }));
     subscriptions_.push_back(events_.subscribe(Events::Death, [this](const Event& event) { onDeath(event); }));
     subscriptions_.push_back(events_.subscribe(Events::Spawn, [this](const Event& event) { onSpawn(event); }));
+    toTitle();
 }
 
 Match::~Match()
@@ -117,20 +90,16 @@ Match::~Match()
     }
 }
 
-void Match::start(Level level)
+void Match::start(Mode mode, Level level)
 {
+    mode_ = mode;
     level_ = level;
     clearRound();
-    for (GameObject* tentacle : kraken_) {
-        tentacle->setActive(difficulty().kraken);
-    }
 
     state_ = State::RoundOver;
-    hp_ = {{shipHp, shipHp}};
-    roundsWon_ = {{0, 0}};
+    points_ = {{0, 0}};
     shots_ = {};
-    chainShotsLeft_ = chainShotsPerMatch;
-    ammo_ = Ammo::Round;
+    chainShotsLeft_ = {{chainShotsPerMatch, chainShotsPerMatch}};
     outcome_ = Outcome::None;
     outcomeSeconds_ = 0.0F;
     skipped_ = 0;
@@ -141,36 +110,57 @@ void Match::start(Level level)
     events_.raise(std::move(round));
 }
 
+// The title screen shows a calm sea with a fresh set of rocks behind it.
 void Match::toTitle()
 {
     clearRound();
-    for (GameObject* tentacle : kraken_) {
-        tentacle->setActive(false);
-    }
+    terrain_ = Terrain::generate(static_cast<std::uint32_t>(rng_()));
+    buildRocks();
     state_ = State::Title;
-    hp_ = {{shipHp, shipHp}};
+    points_ = {{0, 0}};
     sinkProgress_ = 0.0F;
     outcome_ = Outcome::None;
     outcomeSeconds_ = 0.0F;
 }
 
 // Ends whatever was under way: a round queued by the old match is dropped,
-// and its balls, gulls and cosmetic bits free their slots now, before the
-// next round needs them.
+// and its rocks, balls, gulls and cosmetic bits free their slots now, before
+// the next round needs them.
 void Match::clearRound()
 {
     ++generation_;
     for (const auto& object : world_.objects()) {
-        const std::string& tag = object->tag();
-        if (tag != "ship" && tag != "island" && tag != "sea" && tag != "kraken") {
+        if (object->tag() != "ship" && object->tag() != "sea") {
             world_.destroy(object->id());
         }
     }
     world_.flushDestroyed();
-    for (GameObject* ship : ships_) {
-        ship->get<Collider>()->layers = shipLayer;
+    rocks_.fill(nullptr);
+    blasts_.clear();
+    sinking_ = false;
+    for (const Side side : {Side::Left, Side::Right}) {
+        ships_[index(side)]->get<Collider>()->layers = shipLayer;
+        ships_[index(side)]->get<Transform>()->x = startShipX(side);
+        shipMotion_[index(side)]->velocityX = 0.0F;
     }
-    ships_[index(Side::Player)]->get<Transform>()->x = playerShipX;
+}
+
+void Match::buildRocks()
+{
+    for (int column = 0; column < terrainColumns; ++column) {
+        for (int row = 0; row < terrainRows; ++row) {
+            if (!terrain_.solid(column, row)) {
+                continue;
+            }
+            const Rect cell = terrain_.cellBounds(column, row);
+            GameObject& rock = world_.create("rock");
+            rock.add<Transform>(cell.x, cell.y, cell.width, cell.height);
+            rock.add<Rock>(column, row);
+            rock.add<Collider>(Collider::Kind::Trigger, rockLayer);
+            rock.setActive(true);
+            rocks_[static_cast<std::size_t>(row * terrainColumns + column)] = &rock;
+        }
+    }
 }
 
 void Match::update(const FrameTime& time)
@@ -178,24 +168,32 @@ void Match::update(const FrameTime& time)
     const float dt = static_cast<float>(time.dtSeconds);
     if (dt > 0.0F) {
         outcomeSeconds_ = std::max(0.0F, outcomeSeconds_ - dt);
+        for (Blast& blast : blasts_) {
+            blast.age += dt;
+        }
+        blasts_.erase(std::remove_if(blasts_.begin(), blasts_.end(),
+                                     [](const Blast& blast) { return blast.age >= blastSeconds; }),
+                      blasts_.end());
         if (state_ == State::CpuAiming) {
             cpuTurn(dt);
         }
-        if ((state_ == State::RoundOver || state_ == State::MatchOver) && hp(sinking_) == 0) {
+        if (sinking_) {
             sinkProgress_ = std::min(1.0F, sinkProgress_ + dt / sinkSeconds);
         }
     }
     splitChainShots();
 
-    // Steering: Motion moves your ship, then it is kept inside its stretch
-    // of sea and to what is left of the sail meter.
-    playerMotion_->velocityX = canSteer() ? steerAxis_ * steerSpeed : 0.0F;
-    Transform& player = *ships_[index(Side::Player)]->get<Transform>();
-    const float before = player.x;
+    // Steering: Motion moves the ship under fire, then it is kept inside its
+    // lane and to what is left of the sail meter.
+    const Side target = other(turn_);
+    shipMotion_[index(turn_)]->velocityX = 0.0F;
+    shipMotion_[index(target)]->velocityX = canSteer() ? steerAxis_ * steerSpeed : 0.0F;
+    Transform& ship = *ships_[index(target)]->get<Transform>();
+    const float before = ship.x;
     world_.update(time);
-    player.x = std::clamp(player.x, playerMinX, playerMaxX);
-    const float moved = std::min(std::abs(player.x - before), sail_);
-    player.x = before + (player.x < before ? -moved : moved);
+    ship.x = std::clamp(ship.x, laneMin(target), laneMax(target));
+    const float moved = std::min(std::abs(ship.x - before), sail_);
+    ship.x = before + (ship.x < before ? -moved : moved);
     sail_ -= moved;
 
     cullStray();
@@ -209,7 +207,7 @@ void Match::adjustAim(float angleAxis, float powerAxis, float dt)
     if (state_ != State::Aiming) {
         return;
     }
-    Shot& shot = shots_[index(Side::Player)];
+    Shot& shot = shots_[index(turn_)];
     shot = clampShot({shot.angle + angleAxis * angleRate * dt, shot.power + powerAxis * powerRate * dt});
 }
 
@@ -218,30 +216,15 @@ void Match::steer(float axis)
     steerAxis_ = std::clamp(axis, -1.0F, 1.0F);
 }
 
-bool Match::selectAmmo(Ammo ammo)
-{
-    if (ammo == Ammo::Heavy && heavyLeft_ <= 0) {
-        return false;
-    }
-    ammo_ = ammo;
-    return true;
-}
-
 bool Match::fire(bool chain)
 {
-    if (state_ != State::Aiming || turn_ != Side::Player || (chain && chainShotsLeft_ <= 0)) {
+    if (state_ != State::Aiming || !human(turn_) || (chain && chainShotsLeft_[index(turn_)] <= 0)) {
         return false;
     }
     if (chain) {
-        --chainShotsLeft_;
-        launch(Side::Player, shots_[index(Side::Player)], true, Ammo::Round);
-        return true;
+        --chainShotsLeft_[index(turn_)];
     }
-    const Ammo ammo = ammo_;
-    if (ammo == Ammo::Heavy && --heavyLeft_ == 0) {
-        ammo_ = Ammo::Round;
-    }
-    launch(Side::Player, shots_[index(Side::Player)], false, ammo);
+    launch(turn_, shots_[index(turn_)], chain);
     return true;
 }
 
@@ -252,7 +235,7 @@ float Match::shipX(Side side) const
 
 bool Match::canSteer() const
 {
-    return state_ == State::Flying && turn_ == Side::Cpu && sail_ > 0.0F && hp_[index(Side::Player)] > 0;
+    return state_ == State::Flying && human(other(turn_)) && sail_ > 0.0F;
 }
 
 int Match::ballsInFlight() const
@@ -288,41 +271,12 @@ void Match::onCollision(const Event& event)
     const Transform& at = *ball.get<Transform>();
     const float x = at.x + ballSize * 0.5F;
     const float y = at.y + ballSize * 0.5F;
-    Cannonball& shell = *ball.get<Cannonball>();
-    const std::string& tag = target.tag();
-
-    // A skipper's first touch of the water is a bounce, not the end of it.
-    if (tag == "sea" && shell.ammo == Ammo::Skipper && !shell.skipped) {
-        shell.skipped = true;
-        Motion& motion = *ball.get<Motion>();
-        motion.velocityY = -std::abs(motion.velocityY) * skipBounce;
-        ball.get<Transform>()->y = seaY - ballSize - 1.0F;
-        burst(x, seaY, spray, 6, 90.0F, 0.6F);
-        show(Outcome::Skip);
-        return;
-    }
+    const Side shooter = ball.get<Cannonball>()->shooter;
     remove(ball);
 
-    if (tag == "ship") {
-        const Side side = target.get<Ship>()->side;
-        if (hp_[index(side)] == 0) {
-            return;
-        }
-        hp_[index(side)] = std::max(0, hp_[index(side)] - ammoStats(shell.ammo).damage);
-        if (side != shell.shooter) {
-            shotHit_ = true;
-        }
-        burst(x, y, woodColor, 12, 160.0F, 1.0F);
-        show(Outcome::Hit);
-        if (hp_[index(side)] == 0) {
-            Event death(Events::Death);
-            death.set("object", target.id()).set("cause", "sunk");
-            death.priority = EventPriority::High;
-            events_.raise(std::move(death));
-        }
-    } else if (tag == "island") {
-        burst(x, y, rockColor, 8, 120.0F, 0.8F);
-        show(Outcome::Rocks);
+    const std::string& tag = target.tag();
+    if (tag == "rock" || tag == "ship") {
+        blast(x, y, shooter);
     } else if (tag == "sea") {
         burst(x, seaY, spray, 12, 140.0F, 0.9F);
         show(Outcome::Splash);
@@ -331,9 +285,38 @@ void Match::onCollision(const Event& event)
         remove(target);
         burst(x, y, featherColor, 8, 90.0F, 1.2F);
         show(Outcome::Gull);
-    } else if (tag == "kraken") {
-        burst(x, y, inkColor, 10, 110.0F, 0.9F);
-        show(Outcome::Kraken);
+    }
+}
+
+// A cannonball goes off: it knocks out every rock within blastRadius, and
+// sinks a ship close enough to it.
+void Match::blast(float x, float y, Side shooter)
+{
+    blasts_.push_back({x, y, 0.0F});
+    show(Outcome::Blast);
+    for (const auto& [column, row] : terrain_.carve(x, y, blastRadius)) {
+        GameObject*& rock = rocks_[static_cast<std::size_t>(row * terrainColumns + column)];
+        if (rock != nullptr) {
+            remove(*rock);
+            rock = nullptr;
+        }
+    }
+    burst(x, y, rockColor, 14, 150.0F, 0.9F);
+
+    for (const Side side : {Side::Left, Side::Right}) {
+        GameObject& ship = *ships_[index(side)];
+        if (ship.get<Collider>()->layers == 0U || distanceTo(ship.get<Transform>()->bounds(), x, y) > sinkingReach) {
+            continue;
+        }
+        if (side != shooter) {
+            shotHit_ = true;
+        }
+        show(Outcome::Hit);
+        Event death(Events::Death);
+        death.set("object", ship.id()).set("cause", "sunk");
+        death.priority = EventPriority::High;
+        events_.raise(std::move(death));
+        return;
     }
 }
 
@@ -347,14 +330,14 @@ void Match::onDeath(const Event& event)
     if (ship == nullptr || state_ == State::RoundOver || state_ == State::MatchOver || state_ == State::Title) {
         return;
     }
+    // A point to the other side, whoever fired: sinking yourself counts too.
     const Side loser = ship->side;
     const Side winner = other(loser);
-    // Sinking: still drawn, no longer a target.
     object->get<Collider>()->layers = 0U;
-    hp_[index(loser)] = 0;
-    sinking_ = loser;
+    sinking_ = true;
+    sunk_ = loser;
     sinkProgress_ = 0.0F;
-    ++roundsWon_[index(winner)];
+    ++points_[index(winner)];
     for (const auto& leftover : world_.objects()) {
         if (leftover->isActive() && leftover->tag() == "ball") {
             remove(*leftover);
@@ -362,10 +345,10 @@ void Match::onDeath(const Event& event)
     }
     // More splinters than the cosmetic budget on purpose, so the pool counter
     // shows the skipping.
-    const Transform& hull = *object->get<Transform>();
+    const Rect hull = object->get<Transform>()->bounds();
     burst(hull.x + shipWidth * 0.5F, hull.y + shipHeight * 0.5F, woodColor, sinkingBits, 220.0F, 1.6F);
 
-    if (roundsWon_[index(winner)] >= roundsToWin) {
+    if (points_[index(winner)] >= pointsToWin) {
         state_ = State::MatchOver;
         return;
     }
@@ -383,40 +366,36 @@ void Match::onSpawn(const Event& event)
         return;
     }
     round_ = static_cast<int>(event.getOr<std::int64_t>("round", 1));
-    hp_ = {{shipHp, shipHp}};
     sinkProgress_ = 0.0F;
-    for (GameObject* ship : ships_) {
-        ship->get<Collider>()->layers = shipLayer;
-    }
-    ships_[index(Side::Player)]->get<Transform>()->x = playerShipX;
-    for (const auto& object : world_.objects()) {
-        if (object->isActive() && object->tag() == "ball") {
-            remove(*object);
-        }
-    }
+    // New rocks for every round, built once the old ones have freed their
+    // slots. The generation is kept, so this round's events stay valid.
+    const std::uint64_t generation = generation_;
+    clearRound();
+    generation_ = generation;
+    terrain_ = Terrain::generate(static_cast<std::uint32_t>(rng_()));
+    buildRocks();
     releaseGulls();
-    heavyLeft_ = heavyShotsPerRound;
 
     // Rounds alternate who fires first.
     cpuMisses_ = 0;
     shotHit_ = false;
-    beginTurn(round_ % 2 == 1 ? Side::Player : Side::Cpu);
+    beginTurn(round_ % 2 == 1 ? Side::Left : Side::Right);
 }
 
-void Match::launch(Side shooter, Shot shot, bool chain, Ammo ammo)
+void Match::launch(Side shooter, Shot shot, bool chain)
 {
-    makeBall(shooter, muzzleX(shooter, shipX(shooter)), muzzleY(), launchVelocity(shot, shooter), chain, ammo,
-             colorFor(ammo, chain));
+    makeBall(shooter, muzzleX(shooter, shipX(shooter)), muzzleY(), launchVelocity(shot, shooter), chain,
+             chain ? chainBallColor : ballColor);
     state_ = State::Flying;
     shotHit_ = false;
 }
 
-void Match::makeBall(Side shooter, float x, float y, Velocity velocity, bool chain, Ammo ammo, Color color)
+void Match::makeBall(Side shooter, float x, float y, Velocity velocity, bool chain, Color color)
 {
     GameObject& ball = world_.create("ball");
     ball.add<Transform>(x, y, ballSize, ballSize);
     Motion& motion = ball.add<Motion>(velocity.x, velocity.y);
-    ball.add<Gravity>(ammoStats(ammo).gravity);
+    ball.add<Gravity>(gravity);
     // Wind first each frame, then Gravity, then Motion: the order simulate()
     // assumes, so the computer's aim matches the real flight.
     ball.add<Behavior>([this, &motion](GameObject&, const FrameTime& time) {
@@ -424,11 +403,12 @@ void Match::makeBall(Side shooter, float x, float y, Velocity velocity, bool cha
     });
     ball.add<Collider>(Collider::Kind::Trigger, ballLayers);
     ball.add<Renderable>(color).layer = 5;
-    ball.add<Cannonball>(shooter, chain, ammo);
+    ball.add<Cannonball>(shooter, chain);
     ball.setActive(true);
 }
 
-// A chain-shot ball splits into three once it starts to come down.
+// A chain-shot ball splits into three once it starts to come down. The
+// pieces keep the chain colour but do not split again.
 void Match::splitChainShots()
 {
     std::vector<GameObject*> splitting;
@@ -444,8 +424,7 @@ void Match::splitChainShots()
         const Side shooter = original->get<Cannonball>()->shooter;
         remove(*original);
         for (const float factor : {1.0F - chainSpread, 1.0F, 1.0F + chainSpread}) {
-            makeBall(shooter, at.x, at.y, {motion.velocityX * factor, motion.velocityY}, false, Ammo::Round,
-                     chainBallColor);
+            makeBall(shooter, at.x, at.y, {motion.velocityX * factor, motion.velocityY}, false, chainBallColor);
         }
     }
 }
@@ -466,7 +445,7 @@ void Match::cullStray()
 
 void Match::endTurn()
 {
-    if (turn_ == Side::Cpu && !shotHit_) {
+    if (!human(turn_) && !shotHit_) {
         ++cpuMisses_;
     }
     beginTurn(other(turn_));
@@ -476,13 +455,14 @@ void Match::beginTurn(Side side)
 {
     turn_ = side;
     wind_ = rollWind(roll(), difficulty().maxWind);
-    if (side == Side::Player) {
+    // The ship this turn fires at gets fresh sail to dodge with.
+    sail_ = difficulty().sailPerTurn;
+    if (human(side)) {
         state_ = State::Aiming;
         return;
     }
     state_ = State::CpuAiming;
     cpuTimer_ = cpuThinkSeconds;
-    sail_ = difficulty().sailPerTurn;
     // The aim is worked out now, while no ball is flying, rather than on the
     // frame it fires: the search is the slowest thing the game does, and a
     // long launch frame would give the new ball a longer first step than
@@ -490,8 +470,8 @@ void Match::beginTurn(Side side)
     // closer with every miss, so steering once the ball is away can dodge it.
     const float error = aimError(cpuMisses_, difficulty());
     const float offset = error * (0.5F + 0.5F * roll()) * (roll() < 0.5F ? -1.0F : 1.0F);
-    cpuFrom_ = shots_[index(Side::Cpu)];
-    cpuPlan_ = aimAt(Side::Cpu, shipX(Side::Cpu), shipX(Side::Player) + shipWidth * 0.5F + offset, wind_);
+    cpuFrom_ = shots_[index(side)];
+    cpuPlan_ = aimAt(side, shipX(side), shipX(other(side)) + shipWidth * 0.5F + offset, wind_, terrain_);
 }
 
 void Match::cpuTurn(float dt)
@@ -499,13 +479,13 @@ void Match::cpuTurn(float dt)
     cpuTimer_ = std::max(0.0F, cpuTimer_ - dt);
     // The cannon swings from its last aim to the planned one while thinking.
     const float progress = 1.0F - cpuTimer_ / cpuThinkSeconds;
-    shots_[index(Side::Cpu)] = {cpuFrom_.angle + (cpuPlan_.angle - cpuFrom_.angle) * progress,
-                                cpuFrom_.power + (cpuPlan_.power - cpuFrom_.power) * progress};
+    shots_[index(turn_)] = {cpuFrom_.angle + (cpuPlan_.angle - cpuFrom_.angle) * progress,
+                            cpuFrom_.power + (cpuPlan_.power - cpuFrom_.power) * progress};
     if (cpuTimer_ > 0.0F) {
         return;
     }
-    shots_[index(Side::Cpu)] = cpuPlan_;
-    launch(Side::Cpu, cpuPlan_, false, Ammo::Round);
+    shots_[index(turn_)] = cpuPlan_;
+    launch(turn_, cpuPlan_, false);
 }
 
 void Match::releaseGulls()
@@ -552,7 +532,9 @@ void Match::burst(float x, float y, Color color, int count, float speed, float s
 
 bool Match::spawnBit(float x, float y, float velocityX, float velocityY, Color color, float seconds)
 {
-    GameObject* bit = Arcade::cosmeticRoom(world_, gameplayReserve) ? world_.tryCreate("bit") : nullptr;
+    // Rocks fill much of the pool, so cosmetics are counted on their own
+    // against the slots beyond the reserve.
+    GameObject* bit = Arcade::cosmeticSlotFree(world_, "bit", gameplayReserve) ? world_.tryCreate("bit") : nullptr;
     if (bit == nullptr) {
         ++skipped_;
         return false;

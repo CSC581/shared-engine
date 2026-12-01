@@ -2,12 +2,16 @@
 
 #include "Collision.hpp"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <utility>
+#include <vector>
 
 // Pirate Cannons' numbers and the pure rules behind them: launch velocity,
-// the cannonball's flight, the computer's aim, difficulty levels and ammo.
-// Free of SDL and of World, so the tests check them directly.
+// the rock terrain that cannonballs blast apart, the cannonball's flight, the
+// computer's aim and the difficulty levels. Free of SDL and of World, so the
+// tests check them directly.
 namespace PirateCannons {
 
 constexpr int width = 960;
@@ -23,28 +27,31 @@ constexpr float gravity = 400.0F;
 constexpr float shipWidth = 90.0F;
 constexpr float shipHeight = 40.0F;
 constexpr float shipY = seaY - 36.0F;
-constexpr float playerShipX = 60.0F;
-constexpr float cpuShipX = width - 60.0F - shipWidth;
 
-// While the computer's ball is in the air you can steer out of its way, as
-// far as the sail meter allows, within this stretch of sea.
-constexpr float playerMinX = 20.0F;
-constexpr float playerMaxX = 200.0F;
+// The two ships, left and right. With one player, the right ship is the
+// computer's.
+enum class Side { Left = 0, Right = 1 };
+
+constexpr Side other(Side side) { return side == Side::Left ? Side::Right : Side::Left; }
+constexpr std::size_t index(Side side) { return static_cast<std::size_t>(side); }
+
+// Each ship starts a round here, and can steer within its own stretch of sea
+// to dodge a cannonball that is on its way.
+constexpr float leftShipX = 60.0F;
+constexpr float rightShipX = width - 60.0F - shipWidth;
+constexpr float leftLaneMin = 20.0F;
+constexpr float leftLaneMax = 170.0F;
+constexpr float rightLaneMin = 700.0F;
+constexpr float rightLaneMax = width - 20.0F - shipWidth;
 constexpr float steerSpeed = 150.0F;
 
-constexpr float islandX = 430.0F;
-constexpr float islandY = 300.0F;
-constexpr float islandWidth = 100.0F;
-constexpr float islandHeight = 120.0F;
-
-// Two kraken tentacles rise and sink on either side of the island.
-constexpr float krakenX[2] = {350.0F, 588.0F};
-constexpr float krakenWidth = 22.0F;
-constexpr float krakenHeight = 170.0F;
-// The tentacle's top travels between just under the surface and this high.
-constexpr float krakenLowY = seaY - 10.0F;
-constexpr float krakenHighY = seaY - 150.0F;
-constexpr float krakenSpeed = 55.0F;
+// The rocks between the ships: a grid of cells, each a block that a
+// cannonball's blast can knock out. Row 0 sits on the sea.
+constexpr float cellSize = 20.0F;
+constexpr float terrainLeft = 280.0F;
+constexpr int terrainColumns = 20;
+constexpr int terrainRows = 9;
+constexpr float blastRadius = 32.0F;
 
 constexpr float ballSize = 10.0F;
 
@@ -59,12 +66,13 @@ constexpr float startPower = 450.0F;
 constexpr float angleRate = 45.0F;
 constexpr float powerRate = 180.0F;
 
-constexpr int shipHp = 3;
-constexpr int roundsToWin = 2;
+// One hit sinks a ship and scores a point; the first to this many wins.
+constexpr int pointsToWin = 3;
 constexpr float roundBreakSeconds = 3.0F;
 constexpr float sinkSeconds = 2.0F;
 
-// The Left + Right + Space chord: a ball that splits in three at its peak.
+// The Left + Right + Space chord: a ball that splits in three at its peak,
+// twice per match for each side.
 constexpr int chainShotsPerMatch = 2;
 constexpr float chainSpread = 0.18F;
 
@@ -73,28 +81,24 @@ constexpr float cpuThinkSeconds = 1.2F;
 constexpr int gulls = 4;
 
 // Every GameObject in a match lives in one pooled World of this many slots.
-// Gameplay objects always fit: two ships, the island, the sea, two kraken
-// tentacles, a round's gulls plus the last round's still waiting to be
-// removed, and a chain shot's ball with the three it splits into.
-// Splinters, splashes and feathers are cosmetic and may only use slots
-// beyond that reserve.
-constexpr std::size_t objectCapacity = 96;
-constexpr std::size_t gameplayReserve = 4 + 2 + 2 * gulls + 4;
+// Gameplay objects always fit: a full grid of rocks, two ships, the sea, a
+// round's gulls plus the last round's still waiting to be removed, and a
+// chain shot's ball with the three it splits into. Splinters, splashes and
+// rock chips are cosmetic and may only use slots beyond that reserve.
+constexpr std::size_t objectCapacity = 256;
+constexpr std::size_t gameplayReserve = terrainColumns * terrainRows + 3 + 2 * gulls + 4;
 static_assert(gameplayReserve < objectCapacity, "the pool must hold every gameplay object");
 
 // Collider::layers bits. A cannonball carries them all; nothing else shares
 // a bit, so the only collisions reported are the ball's.
 constexpr std::uint32_t shipLayer = 1U << 0U;
-constexpr std::uint32_t islandLayer = 1U << 1U;
+constexpr std::uint32_t rockLayer = 1U << 1U;
 constexpr std::uint32_t seaLayer = 1U << 2U;
 constexpr std::uint32_t gullLayer = 1U << 3U;
-constexpr std::uint32_t krakenLayer = 1U << 4U;
-constexpr std::uint32_t ballLayers = shipLayer | islandLayer | seaLayer | gullLayer | krakenLayer;
+constexpr std::uint32_t ballLayers = shipLayer | rockLayer | seaLayer | gullLayer;
 
-enum class Side { Player = 0, Cpu = 1 };
-
-constexpr Side other(Side side) { return side == Side::Player ? Side::Cpu : Side::Player; }
-constexpr std::size_t index(Side side) { return static_cast<std::size_t>(side); }
+// Against the computer or another player on the same keyboard.
+enum class Mode { VsComputer, TwoPlayers };
 
 // Chosen on the start screen. The computer aims at your ship plus an error
 // that starts at `startError` and shrinks by `errorShrink` with every miss,
@@ -109,28 +113,11 @@ struct Difficulty {
     float errorShrink;
     float minError;
     float maxWind;
-    // How far you can steer during each of the computer's shots.
+    // How far a ship can steer while each enemy cannonball is in the air.
     float sailPerTurn;
-    bool kraken;
 };
 
 const Difficulty& difficultyFor(Level level);
-
-// Picked with 1, 2 and 3 before a shot. A heavy ball does 2 damage but falls
-// faster; a skipper bounces once off the water.
-enum class Ammo { Round = 0, Heavy = 1, Skipper = 2 };
-
-struct AmmoStats {
-    const char* name;
-    float gravity;
-    int damage;
-};
-
-AmmoStats ammoStats(Ammo ammo);
-
-constexpr int heavyShotsPerRound = 2;
-// A skipper keeps this much of its fall speed, upwards, when it bounces.
-constexpr float skipBounce = 0.55F;
 
 struct Shot {
     float angle = startAngle;
@@ -142,35 +129,59 @@ struct Velocity {
     float y = 0.0F;
 };
 
-// Where each ship starts a round; the computer's ship never moves.
 float startShipX(Side side);
-Rect shipBounds(Side side);
-Rect islandBounds();
+float laneMin(Side side);
+float laneMax(Side side);
 
 // Where a side's cannonball starts: just above its ship at `shipX`, by the
 // cannon.
 float muzzleX(Side side, float shipX);
 float muzzleY();
 
-// The player fires to the right, the computer to the left.
+// The left ship fires to the right, the right ship to the left.
 Velocity launchVelocity(Shot shot, Side shooter);
 
 Shot clampShot(Shot shot);
 
+// The rocks as a grid of solid cells. generate() builds a new layout for
+// each round: an island in the middle, lower sea stacks to either side and
+// a few gaps of open water.
+class Terrain {
+public:
+    static Terrain generate(std::uint32_t seed);
+
+    bool solid(int column, int row) const;
+    void set(int column, int row, bool solid);
+    int count() const;
+    Rect cellBounds(int column, int row) const;
+    // Whether any corner of `box` is inside a solid cell.
+    bool overlaps(const Rect& box) const;
+    // Clears every solid cell whose centre is within `radius` of (x, y) and
+    // returns them as (column, row).
+    std::vector<std::pair<int, int>> carve(float x, float y, float radius);
+
+private:
+    bool solidAt(float x, float y) const;
+
+    std::array<bool, terrainColumns * terrainRows> cells_{};
+};
+
 // A cannonball's flight in fixed steps, in the order the World runs it: wind
 // (a Behavior), then Gravity, then Motion. It ends where the ball comes down
-// to `stopY` or meets the island.
+// to `stopY` or meets a rock.
 struct Flight {
     float x = 0.0F;
     float y = 0.0F;
-    bool hitIsland = false;
+    bool hitRock = false;
 };
-Flight simulate(float x, float y, Velocity velocity, float wind, float stopY, float dt = frameSeconds);
+Flight simulate(float x, float y, Velocity velocity, float wind, float stopY, const Terrain& terrain,
+                float dt = frameSeconds);
 
 // The shot from the ship at `shipX` whose ball comes down nearest `targetX`
-// at ship height without meeting the island, from a search over angles and
-// powers. The kraken moves, so the search leaves it to chance.
-Shot aimAt(Side shooter, float shipX, float targetX, float wind);
+// at ship height without meeting a rock, from a search over angles and
+// powers. When every shot meets a rock, the one whose blast lands nearest
+// `targetX`, which digs a way through for later.
+Shot aimAt(Side shooter, float shipX, float targetX, float wind, const Terrain& terrain);
 
 // How far off the computer aims after `misses` misses in a row.
 float aimError(int misses, const Difficulty& difficulty);

@@ -46,6 +46,25 @@ inline bool cosmeticRoom(const World& world, std::size_t gameplayReserve)
     return capacity == 0 || world.objects().size() + gameplayReserve < capacity;
 }
 
+// Whether one more cosmetic object tagged `tag` fits: cosmetics may fill only
+// the slots beyond the gameplay reserve, counting those still waiting to be
+// removed, since they hold their slots until the next flush. Unlike
+// cosmeticRoom(), live gameplay objects do not shrink the budget, so a world
+// full of terrain blocks still has room for effects. A heap-backed world has
+// no limit.
+inline bool cosmeticSlotFree(const World& world, const char* tag, std::size_t gameplayReserve)
+{
+    const std::size_t capacity = world.objectCapacity();
+    if (capacity == 0) {
+        return true;
+    }
+    std::size_t cosmetics = 0;
+    for (const auto& object : world.objects()) {
+        cosmetics += object->tag() == tag ? 1 : 0;
+    }
+    return cosmetics + gameplayReserve < capacity;
+}
+
 // The engine reports a chord whenever all its keys are held, however long
 // ago each went down. A chord counts as pressed together only when its keys'
 // press times (in seconds) all fall within this window, so turning around
