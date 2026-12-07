@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="250" viewBox="0 0 880 250" font-family="Helvetica, Arial, sans-serif" font-size="13">
+  <title>A GameObject slot's life in a pooled World</title>
+  <defs>
+    <marker id="arrow" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto">
+      <path d="M0,0 L10,4 L0,8 z" fill="#444"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="880" height="250" fill="#ffffff"/>
+
+  <rect x="20" y="40" width="150" height="70" rx="8" fill="#e8f0fb" stroke="#4a6fa5"/>
+  <text x="95" y="66" text-anchor="middle" font-weight="bold">World world(N)</text>
+  <text x="95" y="84" text-anchor="middle">N slots reserved</text>
+  <text x="95" y="100" text-anchor="middle">up front, all free</text>
+
+  <rect x="220" y="40" width="170" height="70" rx="8" fill="#e8f0fb" stroke="#4a6fa5"/>
+  <text x="305" y="66" text-anchor="middle" font-weight="bold">create() / tryCreate()</text>
+  <text x="305" y="84" text-anchor="middle">takes a free slot and</text>
+  <text x="305" y="100" text-anchor="middle">builds the GameObject in it</text>
+
+  <rect x="440" y="40" width="170" height="70" rx="8" fill="#eaf6ea" stroke="#4f8a4f"/>
+  <text x="525" y="66" text-anchor="middle" font-weight="bold">In play</text>
+  <text x="525" y="84" text-anchor="middle">components attached,</text>
+  <text x="525" y="100" text-anchor="middle">setActive(true)</text>
+
+  <rect x="660" y="40" width="200" height="70" rx="8" fill="#fbf2e3" stroke="#b07a2a"/>
+  <text x="760" y="66" text-anchor="middle" font-weight="bold">destroy(id)</text>
+  <text x="760" y="84" text-anchor="middle">only queued: the object</text>
+  <text x="760" y="100" text-anchor="middle">still holds its slot</text>
+
+  <rect x="440" y="160" width="250" height="70" rx="8" fill="#fbf2e3" stroke="#b07a2a"/>
+  <text x="565" y="186" text-anchor="middle" font-weight="bold">flushDestroyed()</text>
+  <text x="565" y="204" text-anchor="middle">the object and its components are</text>
+  <text x="565" y="220" text-anchor="middle">destroyed; the slot goes back as free</text>
+
+  <rect x="20" y="160" width="300" height="70" rx="8" fill="#fbe9e9" stroke="#b04a4a"/>
+  <text x="170" y="186" text-anchor="middle" font-weight="bold">Pool full</text>
+  <text x="170" y="204" text-anchor="middle">tryCreate() returns null; create() throws</text>
+  <text x="170" y="220" text-anchor="middle">std::bad_alloc. Nothing comes from the heap</text>
+
+  <line x1="170" y1="75" x2="216" y2="75" stroke="#444" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="390" y1="75" x2="436" y2="75" stroke="#444" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="610" y1="75" x2="656" y2="75" stroke="#444" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M760,110 L760,195 L694,195" fill="none" stroke="#444" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M440,195 L405,195 L405,135 L350,135 L350,114" fill="none" stroke="#444" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <text x="410" y="128" font-size="12" fill="#444">slot reused</text>
+  <path d="M260,110 L260,156" fill="none" stroke="#b04a4a" stroke-width="1.5" stroke-dasharray="5,4" marker-end="url(#arrow)"/>
+  <text x="254" y="140" font-size="12" fill="#b04a4a" text-anchor="end">no free slot</text>
+  <text x="20" y="24" font-size="14" font-weight="bold">A GameObject slot's life in a pooled World</text>
+</svg>
